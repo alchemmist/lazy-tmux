@@ -430,6 +430,11 @@ func (m *pickerModel) sleepSession() error {
 }
 
 func (m *pickerModel) reload() {
+	if m.stopStream != nil {
+		m.stopStream()
+		m.progress = nil
+		m.reloadPending = false
+	}
 	m.reloadGeneration++
 	m.loading = false
 	if m.actions.Reload == nil {

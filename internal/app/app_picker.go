@@ -8,6 +8,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/alchemmist/lazy-tmux/internal/config"
@@ -57,13 +58,112 @@ func (a *App) pickerOutline(opts PickerSortOptions) ([]picker.Session, error) {
 	if err != nil {
 		return nil, err
 	}
+	var windows map[string][]snapshot.Window
+	if source, ok := a.tmux.(interface {
+		WindowOutline() (map[string][]snapshot.Window, error)
+	}); ok && len(live) > 0 {
+		windows, _ = source.WindowOutline() /* Full reload is the fallback. */
+	}
 	sessions := make([]picker.Session, 0, len(records))
 	for _, rec := range records {
 		_, restored := live[rec.SessionName]
-		sessions = append(sessions, picker.Session{Record: rec, Restored: restored})
+		sessions = append(sessions, picker.Session{Record: rec, Windows: windows[rec.SessionName], Restored: restored})
 	}
 
 	return sessions, nil
+}
+
+// streamPicker publishes lightweight rows before inspecting pane processes or agents.
+func (a *App) streamPicker(ctx context.Context, opts PickerSortOptions, emit func(picker.Progress)) error {
+	ready := make(chan struct{})
+	var outline sync.WaitGroup
+	if source, ok := a.tmux.(interface {
+		StreamWindows(context.Context, func(string, snapshot.Window)) error
+	}); ok {
+		outline.Go(func() {
+			_ = source.StreamWindows(ctx, func(name string, w snapshot.Window) {
+				select {
+				case <-ready:
+					emit(picker.Progress{Name: name, Window: &w})
+				case <-ctx.Done():
+				}
+			})
+		})
+	}
+	defer outline.Wait()
+
+	records, live, err := a.pickerRecordsAndLive(opts)
+	if err != nil {
+		close(ready)
+		if errors.Is(err, errNoSavedSessions) {
+			return nil
+		}
+		return err
+	}
+	sessions := make([]picker.Session, len(records))
+	for i, r := range records {
+		_, active := live[r.SessionName]
+		sessions[i] = picker.Session{Record: r, Restored: active}
+	}
+	emit(picker.Progress{Outline: sessions})
+	close(ready)
+	inspect := a.tmux.InspectSession
+	if batch, ok := a.tmux.(interface {
+		NewSessionInspector() func(string) (snapshot.SessionSnapshot, error)
+	}); ok {
+		inspect = batch.NewSessionInspector()
+	}
+	registry := a.integrations.Scope()
+	jobs := make(chan picker.Session, len(sessions))
+	var agents sync.WaitGroup
+	for range min(4, len(sessions)) {
+		agents.Go(func() {
+			for s := range jobs {
+				if ctx.Err() == nil {
+					for _, w := range s.Windows {
+						if ctx.Err() != nil {
+							break
+						}
+						status := windowStatuses(registry, []snapshot.Window{w})[w.Index]
+						if status != picker.StatusNone {
+							emit(picker.Progress{Name: s.Record.SessionName, Status: status, Index: w.Index})
+						}
+					}
+				}
+			}
+		})
+	}
+	parallelMap(sessions, 4, func(s picker.Session) bool {
+		if ctx.Err() != nil {
+			return false
+		}
+		var snap snapshot.SessionSnapshot
+		var err error
+		if s.Restored {
+			snap, err = inspect(s.Record.SessionName)
+			if errors.Is(err, tmux.ErrSessionNotFound) {
+				s.Restored = false
+			}
+		}
+		if !s.Restored {
+			snap, err = a.pickerSnapshot(s.Record)
+		}
+		if err != nil {
+			emit(picker.Progress{Err: fmt.Errorf("%s: %w", s.Record.SessionName, err)})
+			return false
+		}
+		s.Windows = snap.Windows
+		s.Record.Windows = len(s.Windows)
+		detail := s
+		emit(picker.Progress{Session: &detail})
+		if s.Restored && ctx.Err() == nil {
+			jobs <- s
+		}
+		return true
+	})
+	close(jobs)
+	agents.Wait()
+	return nil
 }
 
 func (a *App) pickerRecordsAndLive(
@@ -90,12 +190,18 @@ func (a *App) pickerSessions(opts PickerSortOptions) ([]picker.Session, error) {
 	if err != nil {
 		return nil, err
 	}
+	inspect := a.tmux.InspectSession
+	if batch, ok := a.tmux.(interface {
+		NewSessionInspector() func(string) (snapshot.SessionSnapshot, error)
+	}); ok {
+		inspect = batch.NewSessionInspector()
+	}
 	sessions := make([]picker.Session, 0, len(records))
 	for _, rec := range records {
 		_, restored := live[rec.SessionName]
 		var snap snapshot.SessionSnapshot
 		if restored {
-			snap, err = a.tmux.InspectSession(rec.SessionName)
+			snap, err = inspect(rec.SessionName)
 			if errors.Is(err, tmux.ErrSessionNotFound) {
 				restored = false
 			}
@@ -326,6 +432,7 @@ func (a *App) SelectTargetWithTUI() (PickerTarget, error) {
 
 func (a *App) SelectTargetWithTUISorted(opts PickerSortOptions) (PickerTarget, error) {
 	actions := picker.Actions{
+		Stream:        func(ctx context.Context, emit func(picker.Progress)) error { return a.streamPicker(ctx, opts, emit) },
 		DeleteWindow:  a.DeleteWindow,
 		DeleteSession: a.DeleteSession,
 		RenameWindow:  a.RenameWindow,

@@ -3,6 +3,7 @@
 package picker
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -63,6 +64,9 @@ type pickerRow struct {
 
 //nolint:recvcheck // deliberate value/pointer receiver mix, see above
 type pickerModel struct {
+	detailed         map[string]bool
+	progress         <-chan Progress
+	stopStream       context.CancelFunc
 	sessions         []Session
 	windowSort       []WindowSortKey
 	visible          []pickerRow
@@ -201,7 +205,9 @@ func serializeSessionLoader(loader func() ([]Session, error)) func() ([]Session,
 
 func (m pickerModel) Init() tea.Cmd {
 	cmds := []tea.Cmd{textinput.Blink, scheduleStatusRefresh(), scheduleSpinner()}
-	if m.loading || m.reloadPending {
+	if m.progress != nil {
+		cmds = append(cmds, m.readProgress())
+	} else if m.loading || m.reloadPending {
 		cmds = append(cmds, loadSessions(m.actions.Reload, m.reloadGeneration))
 	}
 
@@ -239,6 +245,8 @@ func (m pickerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.renderViewport()
 
 		return m, nil
+	case progressMsg:
+		return m.handleProgress(msg)
 	case statusTickMsg:
 		return m.handleStatusTick()
 	case spinnerTickMsg:
@@ -1307,7 +1315,7 @@ func ChooseTargetWithLoader(
 	}
 
 	sessions := []Session{}
-	if actions.Outline != nil {
+	if actions.Stream == nil && actions.Outline != nil {
 		var err error
 		sessions, err = actions.Outline()
 		if err != nil {
@@ -1319,7 +1327,119 @@ func ChooseTargetWithLoader(
 	m.reloadGeneration = 1
 	m.loading = len(sessions) == 0
 
+	if actions.Stream != nil {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		updates := make(chan Progress, 64)
+		m.progress = updates
+		m.stopStream = cancel
+		go func() {
+			defer close(updates)
+			emit := func(p Progress) {
+				select {
+				case updates <- p:
+				case <-ctx.Done():
+				}
+			}
+			if err := actions.Stream(ctx, emit); err != nil {
+				emit(Progress{Err: err})
+			}
+		}()
+	}
 	return runPicker(m)
+}
+
+type progressMsg struct {
+	updates    []Progress
+	done       bool
+	generation uint64
+}
+
+func (m pickerModel) readProgress() tea.Cmd {
+	return func() tea.Msg {
+		p, ok := <-m.progress
+		msg := progressMsg{done: !ok, generation: m.reloadGeneration}
+		if !ok {
+			return msg
+		}
+		msg.updates = append(msg.updates, p)
+		for len(msg.updates) < 64 {
+			select {
+			case p, ok = <-m.progress:
+				if !ok {
+					msg.done = true
+					return msg
+				}
+				msg.updates = append(msg.updates, p)
+			default:
+				return msg
+			}
+		}
+		return msg
+	}
+}
+func (m pickerModel) handleProgress(msg progressMsg) (tea.Model, tea.Cmd) {
+	if msg.generation != m.reloadGeneration {
+		return m, nil
+	}
+	old, had := m.currentRow()
+	for _, p := range msg.updates {
+		if p.Err != nil {
+			m.setLoaderStatus(p.Err.Error())
+		}
+		if p.Outline != nil {
+			m.sessions = append([]Session(nil), p.Outline...)
+		}
+		if p.Status != StatusNone {
+			for i, s := range m.sessions {
+				if s.Record.SessionName == p.Name {
+					if s.Statuses == nil {
+						m.sessions[i].Statuses = make(map[int]WindowStatus)
+					}
+					m.sessions[i].Statuses[p.Index] = p.Status
+					break
+				}
+			}
+		}
+		if p.Window != nil && !m.detailed[p.Name] {
+			for i, s := range m.sessions {
+				if s.Record.SessionName == p.Name && s.Restored {
+					m.sessions[i].Windows = append(s.Windows, *p.Window)
+					break
+				}
+			}
+		}
+		if p.Session != nil {
+			if m.detailed == nil {
+				m.detailed = make(map[string]bool)
+			}
+			m.detailed[p.Session.Record.SessionName] = true
+			for i, s := range m.sessions {
+				if s.Record.SessionName == p.Session.Record.SessionName {
+					m.sessions[i] = *p.Session
+					break
+				}
+			}
+		}
+	}
+	m.loading = false
+	m.applyFilter()
+	if had && old.target.WindowIndex != nil {
+		for i, r := range m.visible {
+			if r.target.SessionName == old.target.SessionName && r.target.WindowIndex != nil && *r.target.WindowIndex == *old.target.WindowIndex {
+				m.cursor = i
+				break
+			}
+		}
+	}
+	m.ensureCursorVisible()
+	m.renderViewport()
+	if msg.done {
+		m.reloadPending = false
+		m.progress = nil
+		return m, nil
+	}
+	return m, m.readProgress()
 }
 
 func runPicker(m pickerModel) (Target, error) {

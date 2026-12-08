@@ -962,3 +962,25 @@ func TestPiWorkingUsesSharedSpinnerAndStopsWhenAwaitingInput(t *testing.T) {
 		t.Fatal("Pi waiting for input still animated")
 	}
 }
+
+func TestProgressWindowSelectableBeforeStreamCompletes(t *testing.T) {
+	m := newPickerModel(nil, nil, Actions{})
+	m.reloadPending = true
+	outline := []Session{{Record: snapshot.Record{SessionName: "slow"}, Restored: true}, {Record: snapshot.Record{SessionName: "fast"}, Restored: true}}
+	apply := func(p Progress) {
+		next, _ := m.handleProgress(progressMsg{updates: []Progress{p}})
+		m = next.(pickerModel)
+	}
+	apply(Progress{Outline: outline})
+	apply(Progress{Name: "fast", Window: &snapshot.Window{Index: 3, Name: "ready"}})
+	check := func() {
+		t.Helper()
+		r, ok := m.currentRow()
+		if !ok || !r.selectable || r.target.SessionName != "fast" || r.target.WindowIndex == nil || *r.target.WindowIndex != 3 || !m.reloadPending {
+			t.Fatalf("unexpected current row: %+v", r)
+		}
+	}
+	check()
+	apply(Progress{Name: "slow", Window: &snapshot.Window{Index: 1}})
+	check()
+}

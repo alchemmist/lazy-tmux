@@ -1,6 +1,7 @@
 package picker
 
 import (
+	"context"
 	"errors"
 
 	"github.com/alchemmist/lazy-tmux/internal/snapshot"
@@ -41,7 +42,18 @@ const (
 	StatusRestorePending
 )
 
+// Progress carries either an ordered outline or a replacement for one session.
+type Progress struct {
+	Status  WindowStatus
+	Index   int
+	Name    string
+	Window  *snapshot.Window
+	Outline []Session
+	Session *Session
+	Err     error
+}
 type Actions struct {
+	Stream        func(context.Context, func(Progress)) error
 	DeleteWindow  func(session string, windowIndex int) error
 	DeleteSession func(session string) error
 	RenameWindow  func(session string, windowIndex int, name string) error

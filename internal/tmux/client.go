@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -386,12 +387,67 @@ func (client *Client) NewWindow(session, name string) error {
 }
 
 func (client *Client) CaptureSession(name string) (snapshot.SessionSnapshot, error) {
-	return client.captureSession(name, true)
+	return client.captureSession(name, true, loadProcessSnapshot)
 }
 
 // InspectSession reads live windows without acknowledging pending restores.
 func (client *Client) InspectSession(name string) (snapshot.SessionSnapshot, error) {
-	return client.captureSession(name, false)
+	return client.captureSession(name, false, loadProcessSnapshot)
+}
+
+// WindowOutline reads the live picker rows without inspecting pane processes.
+func (client *Client) WindowOutline() (map[string][]snapshot.Window, error) {
+	const sep = "\t"
+	out, err := client.Output("list-windows", "-a", "-F", "#{session_name}"+sep+"#{window_index}"+sep+"#{window_active}"+sep+"#{window_name}")
+	if err != nil {
+		return nil, err
+	}
+	windows := make(map[string][]snapshot.Window)
+	for _, line := range strings.Split(out, "\n") {
+		fields := strings.SplitN(line, sep, 4)
+		if len(fields) != 4 {
+			continue
+		}
+		index, err := strconv.Atoi(fields[1])
+		if err != nil {
+			continue
+		}
+		windows[fields[0]] = append(windows[fields[0]], snapshot.Window{Index: index, IsActive: fields[2] == "1", Name: fields[3]})
+	}
+	return windows, nil
+}
+
+// StreamWindows publishes each row as tmux writes it, without waiting for process inspection.
+func (client *Client) StreamWindows(ctx context.Context, emit func(string, snapshot.Window)) error {
+	cmd := exec.CommandContext(ctx, client.bin, "list-windows", "-a", "-F", "#{session_name}\t#{window_index}\t#{window_active}\t#{window_name}") // #nosec G204 -- configured tmux binary
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	if err = cmd.Start(); err != nil {
+		return err
+	}
+	scanner := bufio.NewScanner(stdout)
+	for scanner.Scan() {
+		fields := strings.SplitN(scanner.Text(), "\t", 4)
+		if len(fields) != 4 {
+			continue
+		}
+		idx, err := strconv.Atoi(fields[1])
+		if err == nil {
+			emit(fields[0], snapshot.Window{Index: idx, Name: fields[3], IsActive: fields[2] == "1"})
+		}
+	}
+	stdout.Close()
+	return errors.Join(scanner.Err(), cmd.Wait())
+}
+
+// NewSessionInspector shares one lazy process listing across a picker reload.
+func (client *Client) NewSessionInspector() func(string) (snapshot.SessionSnapshot, error) {
+	processes := sync.OnceValues(loadProcessSnapshot)
+	return func(name string) (snapshot.SessionSnapshot, error) {
+		return client.captureSession(name, false, processes)
+	}
 }
 
 //nolint:funlen
@@ -722,6 +778,7 @@ func (client *Client) CapturePane(target string) (snapshot.Pane, error) {
 func (client *Client) captureSession(
 	name string,
 	acknowledge bool,
+	getProcesses func() (processSnapshot, error),
 ) (snapshot.SessionSnapshot, error) {
 	if !client.SessionExists(name) {
 		return snapshot.SessionSnapshot{}, ErrSessionNotFound
@@ -759,7 +816,7 @@ func (client *Client) captureSession(
 		return snapshot.SessionSnapshot{}, err
 	}
 
-	processes, err := loadProcessSnapshot()
+	processes, err := getProcesses()
 	if err != nil {
 		return snapshot.SessionSnapshot{}, err
 	}
