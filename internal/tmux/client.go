@@ -788,7 +788,7 @@ func (client *Client) captureSession(
 		"list-panes",
 		"-s",
 		"-t",
-		sessionTarget(name),
+		sessionWindowBaseTarget(name),
 		"-F",
 		"#{window_index}"+fieldSep+
 			"#{window_layout}"+fieldSep+
@@ -1143,7 +1143,7 @@ func (client *Client) paneCommands(sessionName string) map[string]string {
 	result := make(map[string]string)
 
 	out, err := client.Output(
-		"list-panes", "-s", "-t", sessionTarget(sessionName),
+		"list-panes", "-s", "-t", sessionWindowBaseTarget(sessionName),
 		"-F", "#{window_index} #{pane_index} #{pane_current_command}",
 	)
 	if err != nil {
