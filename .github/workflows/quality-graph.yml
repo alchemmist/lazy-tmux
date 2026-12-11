@@ -22,7 +22,7 @@ jobs:
         with:
           persist-credentials: 'false'
           fetch-depth: '0'
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: astral-sh/setup-uv@v10.4.2
       - run: uvx --from quality-graph-cli==0.2.1 --with quality-graph-github==0.2.1 qg validate
         name: Run Workflow graph validation
         id: quality-command
@@ -508,7 +508,7 @@ jobs:
         with:
           persist-credentials: 'false'
           fetch-depth: '0'
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: astral-sh/setup-uv@v10.4.2
       - run: uv run --no-project --with PyYAML==6.0.3 python scripts/quality_diff.py suppressions --base "$BASE"
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before || 'origin/main' }}
