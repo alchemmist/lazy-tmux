@@ -1,6 +1,8 @@
 package store
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -56,4 +58,38 @@ func (s *Store) SaveLayoutCheckpoint(snap snapshot.SessionSnapshot, reason strin
 	}
 
 	return path, nil
+}
+
+var errStaleRestore = errors.New("refusing stale restore")
+
+// CheckRestoreCheckpoint prevents an older snapshot from silently presenting a
+// shell as the latest saved workspace after agent identity capture failed.
+func (s *Store) CheckRestoreCheckpoint(snap snapshot.SessionSnapshot) error {
+	path := filepath.Join(s.baseDir, "recovery", "layouts", sanitizeName(snap.SessionName)+".json")
+	data, err := os.ReadFile(
+		path,
+	) // #nosec G304 -- filename is sanitized under the layout checkpoint directory.
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read checkpoint: %w", err)
+	}
+	var checkpoint struct {
+		CapturedAt time.Time `json:"captured_at"`
+		Reason     string    `json:"incomplete_reason"`
+	}
+	err = json.Unmarshal(data, &checkpoint)
+	if err != nil {
+		return fmt.Errorf("read checkpoint %s: %w", path, err)
+	}
+	if checkpoint.CapturedAt.After(snap.CapturedAt) {
+		return fmt.Errorf(
+			"%w: newer incomplete capture at %s: %s",
+			errStaleRestore,
+			path,
+			checkpoint.Reason,
+		)
+	}
+	return nil
 }

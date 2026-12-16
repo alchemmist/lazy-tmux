@@ -449,3 +449,20 @@ func TestDefaultDataDirEnvOverride(t *testing.T) {
 		t.Fatalf("expected env override, got %s", got)
 	}
 }
+
+func TestIncompleteCaptureBlocksOnlyOlderRestore(t *testing.T) {
+	t.Parallel()
+	s := New(t.TempDir())
+	snap := snapshot.SessionSnapshot{SessionName: "kit", CapturedAt: time.Now().UTC()}
+	newer := snap
+	newer.CapturedAt = newer.CapturedAt.Add(time.Second)
+	if _, err := s.SaveLayoutCheckpoint(newer, "unverified Pi identity"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CheckRestoreCheckpoint(snap); err == nil {
+		t.Fatal("allowed stale restore")
+	}
+	if err := s.CheckRestoreCheckpoint(newer); err != nil {
+		t.Fatal(err)
+	}
+}

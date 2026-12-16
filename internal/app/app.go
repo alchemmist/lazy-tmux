@@ -283,11 +283,28 @@ func (a *App) restoreSessionForTarget(ctx context.Context, target PickerTarget) 
 		return errSessionNameEmpty
 	}
 
+	// A live-only target needs a handoff, not a saved restore recipe.
+	if a.tmux.SessionExists(session) {
+		exists, err := a.store.SessionExists(session)
+		if err != nil {
+			return fmt.Errorf("check saved session: %w", err)
+		}
+		if !exists {
+			return nil
+		}
+	}
+
 	snap, err := a.store.LoadSession(session)
 	if err != nil {
 		return fmt.Errorf("load session: %w", err)
 	}
 
+	if !a.tmux.SessionExists(session) {
+		err = a.store.CheckRestoreCheckpoint(snap)
+		if err != nil {
+			return fmt.Errorf("check restore checkpoint: %w", err)
+		}
+	}
 	err = a.tmux.RestoreSession(ctx, snap)
 	if err != nil && !errors.Is(err, tmux.ErrSessionExists) {
 		return fmt.Errorf("restore session: %w", err)

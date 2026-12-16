@@ -169,19 +169,14 @@ func (a *App) streamPicker(ctx context.Context, opts PickerSortOptions, emit fun
 func (a *App) pickerRecordsAndLive(
 	opts PickerSortOptions,
 ) ([]snapshot.Record, map[string]struct{}, error) {
-	records, err := a.pickerRecords(opts)
+	records, live, err := a.allPickerRecords()
 	if err != nil {
 		return nil, nil, err
 	}
-	liveSessions, err := a.tmux.ListSessions()
-	if err != nil {
-		return nil, nil, fmt.Errorf("list sessions: %w", err)
+	if len(records) == 0 {
+		return nil, nil, errNoSavedSessions
 	}
-	live := make(map[string]struct{}, len(liveSessions))
-	for _, name := range liveSessions {
-		live[name] = struct{}{}
-	}
-
+	picker.SortSessionRecords(records, opts.Session)
 	return records, live, nil
 }
 
@@ -508,15 +503,15 @@ func (a *App) SelectQuickSessionWithTUI(initialOffset int) (string, error) {
 	return session, nil
 }
 
-func (a *App) quickPickerSessions() ([]picker.QuickSession, error) {
+func (a *App) allPickerRecords() ([]snapshot.Record, map[string]struct{}, error) {
 	records, err := a.store.ListRecords()
 	if err != nil {
-		return nil, fmt.Errorf("list records: %w", err)
+		return nil, nil, fmt.Errorf("list records: %w", err)
 	}
 
 	liveSessions, err := a.tmux.ListSessions()
 	if err != nil {
-		return nil, fmt.Errorf("list sessions: %w", err)
+		return nil, nil, fmt.Errorf("list sessions: %w", err)
 	}
 
 	attached := a.tmux.SessionsLastAttached()
@@ -541,6 +536,14 @@ func (a *App) quickPickerSessions() ([]picker.QuickSession, error) {
 			Panes:        0,
 		})
 		byName[name] = struct{}{}
+	}
+	return records, live, nil
+}
+
+func (a *App) quickPickerSessions() ([]picker.QuickSession, error) {
+	records, live, err := a.allPickerRecords()
+	if err != nil {
+		return nil, err
 	}
 	sortQuickSessionRecords(records, live)
 

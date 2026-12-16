@@ -793,3 +793,25 @@ func TestPickerSnapshotCoalescesConcurrentCacheMisses(t *testing.T) {
 		t.Fatalf("cache misses = %d, want 1", a.pickerCacheMisses)
 	}
 }
+
+func TestFullPickerLiveOnlyWithoutIndexRecord(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	testutil.IsolatedTmux(t)
+	a, _ := newTestApp(t)
+	testutil.Tmux(t, "new-session", "-d", "-s", "kit-duty", "-n", "oncall")
+	for _, load := range []func(PickerSortOptions) ([]picker.Session, error){a.pickerOutline, a.pickerSessions} {
+		rows, err := load(DefaultPickerSortOptions())
+		if err != nil || len(rows) != 1 || rows[0].Record.SessionName != "kit-duty" ||
+			!rows[0].Restored ||
+			len(rows[0].Windows) != 1 ||
+			rows[0].Windows[0].Name != "oncall" {
+			t.Fatalf("rows=%+v err=%v", rows, err)
+		}
+	}
+	if err := a.Restore("kit-duty", false); err != nil {
+		t.Fatal(err)
+	}
+	if exists, err := a.store.SessionExists("kit-duty"); exists || err != nil {
+		t.Fatal("live selection created snapshot")
+	}
+}
