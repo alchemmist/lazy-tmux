@@ -106,3 +106,48 @@ func TestUninstallKeepsForeignHooksInMixedGroup(t *testing.T) {
 		t.Fatal(string(result))
 	}
 }
+
+func TestCheckFollowsSymlinkOutsideHome(t *testing.T) {
+	t.Parallel()
+
+	for _, kind := range []string{"codex", "claude"} {
+		home := t.TempDir()
+		elsewhere := t.TempDir()
+		binary := "/bin/lazy-tmux"
+
+		name, err := location(kind)
+		if err != nil {
+			t.Fatal(err)
+		}
+		changed, err := Apply(kind, home, binary, false)
+		if err != nil || !changed {
+			t.Fatalf("%s apply: changed=%v err=%v", kind, changed, err)
+		}
+		err = os.Rename(filepath.Join(home, name), filepath.Join(elsewhere, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = os.Symlink(filepath.Join(elsewhere, name), filepath.Join(home, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ok, err := Check(kind, home, binary)
+		if err != nil || !ok {
+			t.Fatalf("%s check through symlink: ok=%v err=%v", kind, ok, err)
+		}
+	}
+}
+
+func TestCheckDanglingSymlinkIsNotInstalled(t *testing.T) {
+	t.Parallel()
+
+	home := t.TempDir()
+	err := os.Symlink(filepath.Join(t.TempDir(), "gone.json"), filepath.Join(home, "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ok, err := Check("claude", home, "/bin/lazy-tmux")
+	if err != nil || ok {
+		t.Fatalf("dangling symlink: ok=%v err=%v", ok, err)
+	}
+}

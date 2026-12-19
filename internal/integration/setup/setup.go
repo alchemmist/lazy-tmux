@@ -228,6 +228,31 @@ func events(kind string) []string {
 	return append(result, "Notification", "PostToolUseFailure")
 }
 
+// readHooks reads the hooks file through root. When root refuses a symlink
+// whose target lies outside home (dotfile managers do this), it follows the
+// link for this read-only check. Apply and uninstall keep the root confinement.
+func readHooks(root *os.Root, home, name string) ([]byte, error) {
+	data, err := root.ReadFile(name)
+	if err == nil || errors.Is(err, os.ErrNotExist) {
+		return data, err
+	}
+	info, statErr := root.Lstat(name)
+	if statErr != nil || info.Mode()&os.ModeSymlink == 0 {
+		return nil, err
+	}
+	target, err := filepath.EvalSymlinks(filepath.Join(home, name))
+	if err != nil {
+		return nil, fmt.Errorf("resolve %s: %w", name, err)
+	}
+	dir, err := os.OpenRoot(filepath.Dir(target))
+	if err != nil {
+		return nil, fmt.Errorf("open %s directory: %w", name, err)
+	}
+	defer func() { _ = dir.Close() }()
+
+	return dir.ReadFile(filepath.Base(target))
+}
+
 func hookLine(kind, home, binary string) string {
 	return agent.Quote(
 		binary,
@@ -252,7 +277,7 @@ func Check(kind, home, binary string) (bool, error) {
 		return false, fmt.Errorf("open hook directory: %w", err)
 	}
 	defer func() { _ = root.Close() }()
-	data, err := root.ReadFile(name)
+	data, err := readHooks(root, home, name)
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}
