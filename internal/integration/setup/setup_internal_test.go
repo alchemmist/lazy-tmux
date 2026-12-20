@@ -151,3 +151,32 @@ func TestCheckDanglingSymlinkIsNotInstalled(t *testing.T) {
 		t.Fatalf("dangling symlink: ok=%v err=%v", ok, err)
 	}
 }
+
+func TestCheckSymlinkTargetInUnreadableDirIsReadable(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+
+	dir := t.TempDir()
+	target := filepath.Join(dir, "settings.json")
+	err := os.WriteFile(target, []byte(`{"hooks":{}}`), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = os.Chmod(dir, 0o100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+
+	home := t.TempDir()
+	err = os.Symlink(target, filepath.Join(home, "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ok, err := Check("claude", home, "/bin/lazy-tmux")
+	if err != nil || ok {
+		t.Fatalf("symlink into unreadable dir: ok=%v err=%v", ok, err)
+	}
+}

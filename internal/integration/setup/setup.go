@@ -244,13 +244,7 @@ func readHooks(root *os.Root, home, name string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("resolve %s: %w", name, err)
 	}
-	dir, err := os.OpenRoot(filepath.Dir(target))
-	if err != nil {
-		return nil, fmt.Errorf("open %s directory: %w", name, err)
-	}
-	defer func() { _ = dir.Close() }()
-
-	return dir.ReadFile(filepath.Base(target))
+	return os.ReadFile(target)
 }
 
 func hookLine(kind, home, binary string) string {
