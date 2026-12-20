@@ -64,6 +64,7 @@ type pickerRow struct {
 
 //nolint:recvcheck // deliberate value/pointer receiver mix, see above
 type pickerModel struct {
+	deleting         <-chan struct{}
 	detailed         map[string]bool
 	progress         <-chan Progress
 	stopStream       context.CancelFunc
@@ -245,6 +246,18 @@ func (m pickerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.renderViewport()
 
 		return m, nil
+	case deleteFinished:
+		m.deleting = nil
+		if msg.err != nil {
+			m.setStatus(msg.err.Error())
+			m.renderViewport()
+		}
+		if (msg.err != nil || msg.refresh) && m.actions.Reload != nil {
+			m.reloadGeneration++
+			m.reloadPending = true
+			return m, loadSessions(m.actions.Reload, m.reloadGeneration)
+		}
+		return m, nil
 	case progressMsg:
 		return m.handleProgress(msg)
 	case statusTickMsg:
@@ -376,6 +389,9 @@ func (m *pickerModel) scheduleStatus() tea.Cmd {
 }
 
 func (m pickerModel) handleStatusTick() (tea.Model, tea.Cmd) {
+	if m.deleting != nil {
+		return m, scheduleStatusRefresh()
+	}
 	cmds := []tea.Cmd{scheduleStatusRefresh()}
 	if m.actions.RefreshStatuses != nil {
 		if m.mode == modeBrowse && !m.palette {
@@ -1042,10 +1058,14 @@ func (m pickerModel) handleActionKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, b
 }
 
 func (m pickerModel) commitAction() (tea.Model, tea.Cmd) {
+	if m.deleting != nil {
+		return m, nil
+	}
 	switch m.action {
 	case actionBrowse:
 	case actionDelete:
-		m.commitDelete()
+		cmd := m.commitDelete()
+		return m, cmd
 	case actionRename:
 		m.beginRename()
 	case actionNew:
@@ -1453,6 +1473,9 @@ func runPicker(m pickerModel) (Target, error) {
 		return Target{}, errUnexpectedModel
 	}
 
+	if result.deleting != nil {
+		<-result.deleting
+	}
 	return result.chosenTarget()
 }
 

@@ -5,18 +5,19 @@ package picker
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
+	"github.com/alchemmist/lazy-tmux/internal/snapshot"
 )
 
 var (
 	errDeleteWindowUnavailable  = errors.New("delete window not available")
 	errDeleteSessionUnavailable = errors.New("delete session not available")
-	errSelectSessionToDelete    = errors.New("select a session to delete")
 	errRenameWindowUnavailable  = errors.New("rename window not available")
 	errRenameSessionUnavailable = errors.New("rename session not available")
 	errNewSessionUnavailable    = errors.New("new session not available")
@@ -38,20 +39,6 @@ const (
 
 func targetKey(session string, windowIndex int) string {
 	return session + "\x00" + strconv.Itoa(windowIndex)
-}
-
-func parseTargetKey(key string) (string, int, bool) {
-	session, rest, found := strings.Cut(key, "\x00")
-	if !found {
-		return "", 0, false
-	}
-
-	idx, err := strconv.Atoi(rest)
-	if err != nil {
-		return "", 0, false
-	}
-
-	return session, idx, true
 }
 
 func (m *pickerModel) sessionWindowIndices(session string) []int {
@@ -156,72 +143,92 @@ func (m pickerModel) markState(row pickerRow) markState {
 	}
 }
 
-func (m *pickerModel) commitDelete() {
-	if len(m.marked) == 0 {
-		m.exitMode()
-
-		return
-	}
-
-	bySession := map[string][]int{}
-
-	for key := range m.marked {
-		session, idx, ok := parseTargetKey(key)
-		if !ok {
-			continue
-		}
-
-		bySession[session] = append(bySession[session], idx)
-	}
-
-	sessions := make([]string, 0, len(bySession))
-	for session := range bySession {
-		sessions = append(sessions, session)
-	}
-
-	sort.Strings(sessions)
-
-	var firstErr error
-
-	for _, session := range sessions {
-		err := m.deleteMarkedSession(session, bySession[session])
-		if err != nil && firstErr == nil {
-			firstErr = err
-		}
-	}
-
-	if firstErr != nil {
-		m.setStatus(firstErr.Error())
-	} else {
-		m.clearStatus()
-	}
-
-	m.exitMode()
-	m.reload()
-	m.renderViewport()
+type deleteTarget struct {
+	name    string
+	windows []int
+	whole   bool
+}
+type deleteFinished struct {
+	err     error
+	refresh bool
 }
 
-func (m *pickerModel) deleteMarkedSession(session string, idxs []int) error {
-	if total := len(m.sessionWindowIndices(session)); total > 0 && len(idxs) >= total {
-		return m.deleteSession(session)
-	}
-
-	if m.actions.DeleteWindow == nil {
-		return errDeleteWindowUnavailable
-	}
-
-	sort.Sort(sort.Reverse(sort.IntSlice(idxs)))
-
-	var firstErr error
-
-	for _, idx := range idxs {
-		err := m.actions.DeleteWindow(session, idx)
-		if err != nil && firstErr == nil {
-			firstErr = err
+func (m *pickerModel) commitDelete() tea.Cmd {
+	marked := m.marked
+	var plan []deleteTarget
+	kept := make([]Session, 0, len(m.sessions))
+	refresh := m.reloadPending
+	for _, session := range m.sessions {
+		name := session.Record.SessionName
+		var indices []int
+		for _, w := range session.Windows {
+			if _, ok := marked[targetKey(name, w.Index)]; ok {
+				indices = append(indices, w.Index)
+			}
+		}
+		if len(indices) == 0 {
+			kept = append(kept, session)
+			continue
+		}
+		whole := len(indices) == len(session.Windows) && (m.progress == nil || m.detailed[name])
+		plan = append(plan, deleteTarget{name: name, windows: indices, whole: whole})
+		if !whole {
+			refresh = true
+			session.Windows = slices.DeleteFunc(slices.Clone(session.Windows), func(w snapshot.Window) bool { _, ok := marked[targetKey(name, w.Index)]; return ok })
+			session.Record.Windows = len(session.Windows)
+			kept = append(kept, session)
 		}
 	}
+	if len(plan) == 0 {
+		m.exitMode()
+		return nil
+	}
+	if m.stopStream != nil {
+		m.stopStream()
+		m.progress = nil
+	}
+	m.reloadGeneration++
+	m.statusGeneration++
+	m.reloadPending = false
+	m.loading = false
+	m.sessions = kept
+	m.clearStatus()
+	m.exitMode()
+	actions := m.actions
+	done := make(chan struct{})
+	m.deleting = done
+	var result deleteFinished
+	go func() {
+		defer close(done)
+		var errs []error
+		for _, t := range plan {
+			if err := t.execute(actions); err != nil {
+				errs = append(errs, fmt.Errorf("%s: %w", t.name, err))
+			}
+		}
+		result = deleteFinished{err: errors.Join(errs...), refresh: refresh}
+	}()
+	return func() tea.Msg { <-done; return result }
+}
 
-	return firstErr
+func (t deleteTarget) execute(actions Actions) error {
+	if t.whole {
+		if actions.DeleteSession == nil {
+			return errDeleteSessionUnavailable
+		}
+		return actions.DeleteSession(t.name)
+	}
+	if actions.DeleteWindow == nil {
+		return errDeleteWindowUnavailable
+	}
+	sort.Sort(sort.Reverse(sort.IntSlice(t.windows)))
+	var errs []error
+	for _, idx := range t.windows {
+		if err := actions.DeleteWindow(t.name, idx); err != nil {
+			errs = append(errs, fmt.Errorf("window %d: %w", idx, err))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 func (m *pickerModel) renameCurrentWindow() {
@@ -353,18 +360,6 @@ func (m *pickerModel) commitPrompt() {
 
 	m.reload()
 	m.renderViewport()
-}
-
-func (m *pickerModel) deleteSession(session string) error {
-	if m.actions.DeleteSession == nil {
-		return errDeleteSessionUnavailable
-	}
-
-	if strings.TrimSpace(session) == "" {
-		return errSelectSessionToDelete
-	}
-
-	return m.actions.DeleteSession(session)
 }
 
 func (m *pickerModel) renameWindow(session string, windowIndex int, name string) error {

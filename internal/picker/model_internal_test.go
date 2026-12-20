@@ -984,3 +984,59 @@ func TestProgressWindowSelectableBeforeStreamCompletes(t *testing.T) {
 	apply(Progress{Name: "slow", Window: &snapshot.Window{Index: 1}})
 	check()
 }
+
+func TestBulkDeleteResponsiveWithBlockedBackend(t *testing.T) {
+	t.Parallel()
+	gate := make(chan struct{})
+	defer func() {
+		select {
+		case <-gate:
+		default:
+			close(gate)
+		}
+	}()
+	var deleted []string
+	m := newTestModel(t, makeSession("a", true, "one"), makeSession("b", true, "two"), makeSession("keep", true, "three"))
+	m.actions.DeleteSession = func(name string) error { <-gate; deleted = append(deleted, name); return nil }
+	m.actions.Reload = func() ([]Session, error) { panic("successful bulk deletion must not rescan sessions") }
+	m.markSession("a")
+	m.markSession("b")
+	cmd := m.commitDelete()
+	if len(m.sessions) != 1 || m.sessions[0].Record.SessionName != "keep" {
+		t.Fatal("rows not removed immediately")
+	}
+	m = feed(t, m, keyRune('k'))
+	if m.queryInput.Value() != "k" {
+		t.Fatal("filter blocked during deletion")
+	}
+	close(gate)
+	_, reload := m.Update(cmd())
+	if reload != nil || strings.Join(deleted, ",") != "a,b" {
+		t.Fatalf("unexpected delete result %v", deleted)
+	}
+}
+
+func TestBulkDeleteFailureReconcilesInBackground(t *testing.T) {
+	t.Parallel()
+	keep := makeSession("failed", true, "one")
+	m := newTestModel(t, keep, makeSession("gone", true, "two"))
+	m.actions.DeleteSession = func(name string) error {
+		if name == "failed" {
+			return errBoom
+		}
+		return nil
+	}
+	m.actions.Reload = func() ([]Session, error) { return []Session{keep}, nil }
+	m.markSession("failed")
+	m.markSession("gone")
+	cmd := m.commitDelete()
+	next, reload := m.Update(cmd())
+	if reload == nil {
+		t.Fatal("missing repair reload")
+	}
+	next, _ = next.Update(reload())
+	got := next.(pickerModel)
+	if len(got.sessions) != 1 || got.sessions[0].Record.SessionName != "failed" || !strings.Contains(got.statusMsg, "failed") {
+		t.Fatal("partial failure not reconciled")
+	}
+}
