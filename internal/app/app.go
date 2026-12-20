@@ -209,8 +209,17 @@ func (a *App) Restore(session string, switchClient bool) error {
 }
 
 func (a *App) RestoreTarget(target PickerTarget, switchClient bool) error {
+	return a.restoreTarget(target, switchClient, false)
+}
+
+// RestoreLastGood explicitly accepts an older complete snapshot, never a partial layout.
+func (a *App) RestoreLastGood(session string, switchClient bool) error {
+	return a.restoreTarget(PickerTarget{SessionName: session}, switchClient, true)
+}
+
+func (a *App) restoreTarget(target PickerTarget, switchClient, lastGood bool) error {
 	preExisted := a.tmux.SessionExists(strings.TrimSpace(target.SessionName))
-	err := a.restoreSessionForTarget(context.Background(), target)
+	err := a.restoreSession(context.Background(), target, lastGood)
 	if err != nil {
 		return err
 	}
@@ -255,11 +264,17 @@ func (a *App) saveSession(session string, integrationScope *integration.Registry
 		return fmt.Errorf("capture session: %w", err)
 	}
 
-	if a.cfg.Scrollback.Enabled {
-		a.captureShellScrollback(&snap)
-	}
-
 	err = integrationScope.EnrichForSave(&snap)
+	// Pi publishes its binding separately from the pane process. Re-read both
+	// once, but never let a disappearing agent turn into a saved shell.
+	if errors.Is(err, pi.ErrUnverified) {
+		time.Sleep(250 * time.Millisecond)
+		retry, captureErr := a.tmux.CaptureSession(session)
+		if captureErr == nil && samePiPanes(snap, retry) {
+			snap = retry
+			err = a.integrations.Scope().EnrichForSave(&snap)
+		}
+	}
 	if err != nil {
 		path, checkpointErr := a.store.SaveLayoutCheckpoint(snap, err.Error())
 		if checkpointErr != nil {
@@ -269,6 +284,9 @@ func (a *App) saveSession(session string, integrationScope *integration.Registry
 		return fmt.Errorf("layout saved to %s; resumable snapshot not updated: %w", path, err)
 	}
 
+	if a.cfg.Scrollback.Enabled {
+		a.captureShellScrollback(&snap)
+	}
 	err = a.store.SaveSession(snap)
 	if err != nil {
 		return fmt.Errorf("save session: %w", err)
@@ -278,6 +296,10 @@ func (a *App) saveSession(session string, integrationScope *integration.Registry
 }
 
 func (a *App) restoreSessionForTarget(ctx context.Context, target PickerTarget) error {
+	return a.restoreSession(ctx, target, false)
+}
+
+func (a *App) restoreSession(ctx context.Context, target PickerTarget, lastGood bool) error {
 	session := strings.TrimSpace(target.SessionName)
 	if session == "" {
 		return errSessionNameEmpty
@@ -301,7 +323,7 @@ func (a *App) restoreSessionForTarget(ctx context.Context, target PickerTarget) 
 
 	if !a.tmux.SessionExists(session) {
 		err = a.store.CheckRestoreCheckpoint(snap)
-		if err != nil {
+		if err != nil && !(lastGood && errors.Is(err, store.ErrStaleRestore)) {
 			return fmt.Errorf("check restore checkpoint: %w", err)
 		}
 	}
@@ -405,4 +427,31 @@ func isShellCommandName(cmd string) bool {
 	default:
 		return false
 	}
+}
+
+func samePiPanes(before, after snapshot.SessionSnapshot) bool {
+	if len(before.Windows) != len(after.Windows) {
+		return false
+	}
+	matcher := pi.New("", "")
+	for i, w := range before.Windows {
+		next := after.Windows[i]
+		if w.Index != next.Index || len(w.Panes) != len(next.Panes) {
+			return false
+		}
+		for j, p := range w.Panes {
+			q := next.Panes[j]
+			if p.Index != q.Index || p.ProcessPID <= 0 || p.ProcessPID != q.ProcessPID || p.CurrentPath != q.CurrentPath {
+				return false
+			}
+			if matcher.Matches(p) {
+				if !matcher.Matches(q) || (p.LiveStatusID != "" && p.LiveStatusID != q.LiveStatusID) {
+					return false
+				}
+			} else if p.CurrentCmd != q.CurrentCmd || p.RestoreCmd != q.RestoreCmd {
+				return false
+			}
+		}
+	}
+	return true
 }

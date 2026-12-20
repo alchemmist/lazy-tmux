@@ -173,3 +173,50 @@ func assertAgentSaveFileUnchanged(t *testing.T, path string, before []byte) {
 		t.Fatalf("failed save changed %s", path)
 	}
 }
+
+func TestLastGoodRestoreRequiresExplicitConsent(t *testing.T) {
+	testutil.IsolatedTmux(t)
+	a, _ := newTestApp(t)
+	testutil.Tmux(t, "new-session", "-d", "-s", "keep")
+	testutil.Tmux(t, "new-session", "-d", "-s", "recover")
+	if err := a.Sleep("recover"); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := a.store.LoadSession("recover")
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap.CapturedAt = snap.CapturedAt.Add(time.Minute)
+	path, err := a.store.SaveLayoutCheckpoint(snap, "pi unverified")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Restore("recover", false); err == nil || !strings.Contains(err.Error(), "-last-good") {
+		t.Fatalf("missing recovery hint: %v", err)
+	}
+	if err := a.RestoreLastGood("recover", false); err != nil {
+		t.Fatal(err)
+	}
+	if !a.tmux.SessionExists("recover") {
+		t.Fatal("not restored")
+	}
+	if err := a.tmux.KillSession("recover"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.RestoreLastGood("recover", false); err == nil {
+		t.Fatal("ignored malformed checkpoint")
+	}
+}
+
+func TestPiRetryRejectsDisappearingAgent(t *testing.T) {
+	t.Parallel()
+	snap := func(cmd string) snapshot.SessionSnapshot {
+		return snapshot.SessionSnapshot{Windows: []snapshot.Window{{Panes: []snapshot.Pane{{ProcessPID: 42, CurrentCmd: cmd}}}}}
+	}
+	if !samePiPanes(snap("pi"), snap("pi")) || samePiPanes(snap("pi"), snap("zsh")) {
+		t.Fatal("retry must preserve Pi panes")
+	}
+}

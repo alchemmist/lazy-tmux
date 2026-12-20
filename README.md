@@ -22,3 +22,7 @@ Save your tmux sessions, then use the interactive picker to restore just the ses
 ![lazy-tmux demo — save, kill-server, and restore via the picker](./docs/public/assets/demo.gif)
 
 For installation, usage, and the full CLI reference, see [lazy-tmux.xyz](https://lazy-tmux.xyz).
+
+### Recovering after an incomplete save
+
+If an agent could not be verified, lazy-tmux keeps the last complete snapshot and records the newer layout separately. Review the checkpoint named in the error. To explicitly accept that newer changes may be missing, run `lazy-tmux restore -session NAME -last-good`. This does not bypass agent identity checks. The picker and automatic restores still reject stale snapshots by default.

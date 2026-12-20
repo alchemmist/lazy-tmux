@@ -60,7 +60,7 @@ func (s *Store) SaveLayoutCheckpoint(snap snapshot.SessionSnapshot, reason strin
 	return path, nil
 }
 
-var errStaleRestore = errors.New("refusing stale restore")
+var ErrStaleRestore = errors.New("refusing stale restore")
 
 // CheckRestoreCheckpoint prevents an older snapshot from silently presenting a
 // shell as the latest saved workspace after agent identity capture failed.
@@ -85,9 +85,10 @@ func (s *Store) CheckRestoreCheckpoint(snap snapshot.SessionSnapshot) error {
 	}
 	if checkpoint.CapturedAt.After(snap.CapturedAt) {
 		return fmt.Errorf(
-			"%w: newer incomplete capture at %s: %s",
-			errStaleRestore,
+			"%w: newer incomplete capture at %s; to recover the last complete snapshot explicitly, use lazy-tmux restore -last-good -session %q: %s",
+			ErrStaleRestore,
 			path,
+			snap.SessionName,
 			checkpoint.Reason,
 		)
 	}

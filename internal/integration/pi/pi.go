@@ -21,7 +21,7 @@ const (
 )
 
 var (
-	errUnverified = errors.New(
+	ErrUnverified = errors.New(
 		"pi session identity is unverified; session metadata was not found",
 	)
 	errInvalidHeader = errors.New("invalid pi session header")
@@ -69,7 +69,7 @@ func (i *Integration) Matches(p snapshot.Pane) bool {
 func (i *Integration) Capture(p snapshot.Pane) (map[string]string, error) {
 	value, ok := i.Session(p, nil)
 	if !ok {
-		return nil, errUnverified
+		return nil, ErrUnverified
 	}
 
 	return map[string]string{
@@ -98,7 +98,7 @@ func (i *Integration) RestoreDecision(
 	}
 	value, ok := i.session(pane, metadata, false)
 	if !ok {
-		return "", errUnverified
+		return "", ErrUnverified
 	}
 	_, err := os.Stat(value.Argv[3])
 	if err != nil {

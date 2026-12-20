@@ -16,6 +16,7 @@ func runRestore(args []string, stdout, stderr io.Writer) int {
 	flags.SetOutput(io.Discard)
 
 	session := flags.String("session", "", "session to restore")
+	lastGood := flags.Bool("last-good", false, "accept the last complete snapshot despite a newer incomplete capture")
 	switchClient := flags.Bool("switch", true, "switch active client to restored session")
 	dataDir := flags.String("data-dir", "", "snapshot directory")
 	tmuxBin := flags.String("tmux-bin", "", "tmux binary")
@@ -63,7 +64,11 @@ func runRestore(args []string, stdout, stderr io.Writer) int {
 
 	tmuxApp := app.New(cfg)
 
-	err = tmuxApp.Restore(strings.TrimSpace(*session), *switchClient)
+	restore := tmuxApp.Restore
+	if *lastGood {
+		restore = tmuxApp.RestoreLastGood
+	}
+	err = restore(strings.TrimSpace(*session), *switchClient)
 	if err != nil {
 		writeErr(stderr, fmt.Errorf("restore session: %w", err))
 
@@ -80,6 +85,7 @@ Restore one session from disk
 
 Flags:
   -data-dir         snapshot directory
+  -last-good        accept an older complete snapshot (newer changes may be missing)
   -restore-timeout  max wait for restored pane commands to start (0 disables)
   -session          session to restore
   -switch           switch active client to restored session (default true)
