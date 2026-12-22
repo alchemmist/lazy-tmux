@@ -7,42 +7,92 @@ name: Quality Graph Publisher
       - Quality Graph
     types:
       - requested
+      - in_progress
       - completed
   issue_comment:
     types:
       - created
       - edited
 permissions: {}
-concurrency:
-  group: quality-graph-publish-${{ github.event.workflow_run.id || github.event.issue.number }}
-  cancel-in-progress: false
 jobs:
   publish:
+    concurrency:
+      group: quality-graph-publish-${{ github.event.workflow_run.id }}
+      cancel-in-progress: false
     name: Publish Quality Graph
-    if: github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request'
+    if: >-
+      github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' &&
+      (github.event.action == 'completed' ||
+       (github.event.action == 'requested' && github.event.workflow_run.run_attempt == 1) ||
+       (github.event.action == 'in_progress' && github.event.workflow_run.run_attempt > 1))
     runs-on: ubuntu-latest
     permissions:
-      actions: read
-      checks: write
-      contents: read
-      issues: write
-      pull-requests: write
+      actions: read  # Inspect run attempts, jobs and result artifacts.
+      checks: write  # Create and update the aggregate check run.
+      contents: read  # Read trusted declarations at immutable revisions.
+      issues: write  # Manage the PR dashboard, labels and command ledger via the issues API.
+      pull-requests: write  # Create and update the dashboard and apply labels on PRs.
     steps:
       - name: Publish trusted Quality Graph state
-        uses: alchemmist/quality-graph@7d3770827f241e66be9619a2a6c187690386c3b6
+        uses: alchemmist/quality-graph@f761872f667fac80fdb189fdb2138b21fcf3aaa6
         with:
           operation: ${{ github.event.action == 'completed' && 'publish' || 'watch' }}
   command:
+    concurrency:
+      group: quality-graph-command-${{ github.event.issue.number }}
+      cancel-in-progress: false
+    outputs:
+      recovery-run: ${{ steps.command.outputs.recovery-run }}
+      recovery-titles: ${{ steps.command.outputs.recovery-titles }}
     name: Handle Quality Graph command
     if: github.event_name == 'issue_comment' && github.event.issue.pull_request
     runs-on: ubuntu-latest
     permissions:
-      actions: write
-      contents: read
-      issues: write
-      pull-requests: write
+      actions: write  # Rerun failed jobs after command authorization.
+      contents: read  # Read trusted declarations at immutable revisions.
+      issues: write  # Manage the PR dashboard, labels and command ledger via the issues API.
+      pull-requests: write  # Write command feedback and the approval ledger on PRs.
     steps:
       - name: Handle trusted Quality Graph command
-        uses: alchemmist/quality-graph@7d3770827f241e66be9619a2a6c187690386c3b6
+        id: command
+        uses: alchemmist/quality-graph@f761872f667fac80fdb189fdb2138b21fcf3aaa6
         with:
           operation: command
+  recover:
+    name: Recover removed node approval
+    needs: command
+    if: needs.command.outputs.recovery-run != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    permissions:
+      actions: write  # Inspect the completed run and request a clean attempt.
+    steps:
+      - name: Rerun only if the removed approval avoided execution
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ needs.command.outputs.recovery-run }}
+          TITLES: ${{ needs.command.outputs.recovery-titles }}
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID"
+          while :; do
+            status=$(curl --silent --show-error --fail --retry 4 --retry-connrefused \
+              --connect-timeout 10 --max-time 30 --retry-max-time 120 \
+              -H "Authorization: Bearer $GH_TOKEN" "$GITHUB_API_URL/$api" | jq -er '.status')
+            case "$status" in
+              completed) break ;;
+              queued|requested|pending|waiting|in_progress) sleep 30 ;;
+              *) echo "Unknown workflow run status" >&2; exit 1 ;;
+            esac
+          done
+          avoided=$(gh api --paginate --slurp "$api/jobs?filter=latest&per_page=100" |
+            jq --argjson titles "$TITLES" 'any(.[].jobs[];
+              .name as $title | ($titles | index($title) != null) and
+              (.steps // [] | map(.name) as $names |
+                ($names | index("Check pending node approval")) as $gate |
+                ($names | index("Collect " + $title + " result")) as $collect |
+                $gate != null and $collect != null and $collect > $gate + 1 and
+                .[$gate].conclusion == "success" and
+                all(.[$gate + 1:$collect][]; .conclusion == "skipped")))')
+          if [[ $avoided == true ]]; then gh api -X POST "$api/rerun"; fi
