@@ -4,8 +4,8 @@ provider:
   name: github
   configuration:
     runtime:
-      action: alchemmist/quality-graph@6d7bfa5c266b4d44b21d5507e31a9ed166d6c491
-      publisher-action: alchemmist/quality-graph@6d7bfa5c266b4d44b21d5507e31a9ed166d6c491
+      action: alchemmist/quality-graph@8c0ef29e3de49a9511f4ec391621e3e66d19316e
+      publisher-action: alchemmist/quality-graph@8c0ef29e3de49a9511f4ec391621e3e66d19316e
 
 profiles:
   default:
@@ -55,7 +55,7 @@ nodes:
   workflow-graph:
     title: Workflow graph validation
     profile: quality-graph
-    run: uvx --from quality-graph-cli==0.2.9 --with quality-graph-github==0.2.9 qg validate
+    run: uvx --from quality-graph-cli==0.2.11 --with quality-graph-github==0.2.11 qg validate
 
   build:
     title: Build
