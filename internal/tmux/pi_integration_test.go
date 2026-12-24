@@ -414,3 +414,91 @@ func TestRealPiSwitchSameDirectoryAndRestore(t *testing.T) {
 	}
 	waitForPiSnapshot(t, client, registry, "pi-switch", second, "second")
 }
+
+func TestRealPiBeforeFirstMessageSaveAndRestore(t *testing.T) {
+	if os.Getenv("ENABLE_REAL_PI_TESTS") != "true" {
+		t.Skip("requires offline Pi installation")
+	}
+	testutil.IsolatedTmux(t)
+	home, cwd := t.TempDir(), t.TempDir()
+	if _, err := setup.EnsurePi(home); err != nil {
+		t.Fatal(err)
+	}
+	sessions := filepath.Join(home, "sessions")
+	target := "empty-pi"
+	testutil.Tmux(
+		t,
+		"new-session",
+		"-d",
+		"-s",
+		target,
+		"-c",
+		cwd,
+		"env",
+		"PI_OFFLINE=1",
+		"PI_CODING_AGENT_DIR="+home,
+		"PI_CODING_AGENT_SESSION_DIR="+sessions,
+		"pi",
+		"--no-tools",
+	)
+	testutil.Tmux(t, "new-window", "-d", "-t", target+":", "-n", "keep", "sleep 120")
+	client := tmux.NewClient("tmux")
+	reg := integration.NewRegistry(pi.New(home, sessions))
+	client.SetRestoreResolver(reg)
+	client.SetRestoreTimeout(0)
+	var snap snapshot.SessionSnapshot
+	for deadline := time.Now().Add(25 * time.Second); ; {
+		var err error
+		snap, err = client.CaptureSession(target)
+		if err == nil && reg.EnrichForSave(&snap) == nil && len(snap.Windows) > 0 &&
+			snap.Windows[0].Panes[0].Meta["pi.unflushed_file"] != "" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf(
+				"no verified unflushed capture: %v; pane %s; binding %s",
+				err,
+				capturePane(t, target),
+				testutil.Tmux(t, "display", "-p", "-t", target, "#{@lazy_tmux_pi_binding}"),
+			)
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+	meta := snap.Windows[0].Panes[0].Meta
+	if _, err := os.Stat(meta["pi.unflushed_file"]); !os.IsNotExist(err) {
+		t.Fatal("Pi's reserved path must remain absent")
+	}
+	seed, id := meta["pi.session_file"], meta["pi.session_id"]
+	original := meta["pi.unflushed_file"]
+	disk, err := json.Marshal(snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap = snapshot.SessionSnapshot{}
+	if err = json.Unmarshal(disk, &snap); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.KillSession(target); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.RestoreSession(t.Context(), snap); err != nil {
+		t.Fatal(err)
+	}
+	waitForPiSnapshot(t, client, reg, target, seed, id)
+	if got := strings.TrimSpace(testutil.Tmux(t, "list-windows", "-t", target, "-F", "#{window_name}")); !strings.Contains(got, "keep") {
+		t.Fatal("lost unaffected window", got)
+	}
+	// The same disk snapshot must use Pi's original file if the first message
+	// was flushed after capture. A fresh seed must never hide that conversation.
+	if err = client.KillSession(target); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.MkdirAll(filepath.Dir(original), 0700); err != nil {
+		t.Fatal(err)
+	}
+	writePiSession(t, original, id, cwd)
+	if err = client.RestoreSession(t.Context(), snap); err != nil {
+		t.Fatal(err)
+	}
+	waitForPiSnapshot(t, client, reg, target, original, id)
+}

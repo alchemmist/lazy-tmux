@@ -412,8 +412,17 @@ func (a *App) killPartialRestore(session string) {
 }
 
 func (a *App) RestoreTargetInteractive(target PickerTarget) error {
+	return a.restoreTargetInteractive(target, false)
+}
+
+// RestoreTargetInteractiveLastGood requires explicit acceptance in the picker.
+func (a *App) RestoreTargetInteractiveLastGood(target PickerTarget) error {
+	return a.restoreTargetInteractive(target, true)
+}
+
+func (a *App) restoreTargetInteractive(target PickerTarget, lastGood bool) error {
 	preExisted := a.tmux.SessionExists(strings.TrimSpace(target.SessionName))
-	err := a.restoreSessionForTarget(context.Background(), target)
+	err := a.restoreSession(context.Background(), target, lastGood)
 	if err != nil {
 		return err
 	}

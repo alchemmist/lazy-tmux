@@ -1,5 +1,8 @@
 // Managed by lazy-tmux: pi-extension-v1
-import { realpathSync } from "node:fs";
+import { lstatSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { homedir } from "node:os";
+import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
@@ -87,19 +90,43 @@ export default function (pi: ExtensionAPI) {
     }
     return running || compacting ? "working" : settledState;
   };
+  // Pi deliberately delays creating its JSONL until the first conversation message.
+  // Never create Pi's chosen file ourselves: its first flush opens it with O_EXCL.
+  let cachedSeed: { file: string; data: string; path: string } | undefined;
+  const seedFor = (file: string, ctx: ExtensionContext) => {
+    try { lstatSync(file); return undefined; }
+    catch (error: any) { if (error.code !== "ENOENT") return undefined; }
+    const manager = ctx.sessionManager;
+    const header = manager.getHeader?.();
+    if (!header || header.type !== "session" || header.parentSession ||
+        header.id !== manager.getSessionId() || !sameDirectory(header.cwd, ctx.cwd)) return undefined;
+    const entries = manager.getEntries();
+    // Never reconstruct a missing conversation, branch or compaction from a seed.
+    if (!entries.every(e => ["model_change", "thinking_level_change", "session_info"].includes(e.type))) return undefined;
+    const data = [header, ...entries].map(e => JSON.stringify(e)).join("\n") + "\n";
+    if (cachedSeed?.file === file && cachedSeed.data === data) return cachedSeed.path;
+    const dir = join(process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent"), "lazy-tmux-recovery");
+    mkdirSync(dir, {recursive: true, mode: 0o700});
+    const path = join(dir, randomUUID() + ".jsonl");
+    writeFileSync(path, data, {flag: "wx", mode: 0o600});
+    cachedSeed = {file, data, path};
+    return path;
+  };
   const publish = (_event: unknown, ctx: ExtensionContext) => {
-    if (!process.env.TMUX || !process.env.TMUX_PANE || !startedAt) return;
+    if (!process.env.TMUX || !process.env.TMUX_PANE) return;
     // RPC/print clients inherit TMUX_PANE from interactive tools. They must
     // never publish an empty binding, acknowledge a restore, or clear an owner.
     if (!ctx.hasUI || (ctx.mode !== undefined && ctx.mode !== "tui")) return;
     const file = ctx.sessionManager.getSessionFile();
     try {
+      if (!startedAt) startedAt = startTime(process.pid);
       const previous = readBinding();
       if (previous) {
         const binding = JSON.parse(previous);
         if (!owns(binding) && foreignOwnerAlive(binding)) return;
       }
       replaceBinding(previous, JSON.stringify({ version: 1, pid: process.pid, started_at: startedAt, file: file ?? "",
+        seed_file: file ? seedFor(file, ctx) : undefined,
         session_id: file ? ctx.sessionManager.getSessionId() : "", state: file ? state() : "" }),
         restoreAck(file, ctx));
       published = true;

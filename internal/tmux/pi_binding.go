@@ -2,7 +2,12 @@ package tmux
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -12,6 +17,7 @@ import (
 )
 
 type piBinding struct {
+	SeedFile  string `json:"seed_file,omitempty"`
 	PID       int    `json:"pid"`
 	File      string `json:"file"`
 	Version   int    `json:"version"`
@@ -41,15 +47,26 @@ func (processes processSnapshot) attachPiBinding(pane snapshot.Pane, encoded str
 		// Keep authoritative owner identity even when the file was replaced.
 		// Otherwise Session could fall back to argv and adopt the changed ID.
 		pane.LiveStatusID = binding.SessionID
-		if binding.File != "" &&
-			!pi.VerifySessionFile(binding.File, binding.SessionID, pane.CurrentPath) {
+		original := binding.File
+		if !piRestoreIntentMatches(pane, original) {
 			return pane
 		}
-		if !piRestoreIntentMatches(pane, binding.File) {
-			return pane
+		if original != "" && !pi.VerifySessionFile(original, binding.SessionID, pane.CurrentPath) {
+			// A seed is only valid for a not-yet-created file, never for a
+			// corrupt, replaced or inaccessible history (including dangling symlinks).
+			if _, err := os.Lstat(original); !errors.Is(err, os.ErrNotExist) || binding.SessionID == "" ||
+				!filepath.IsAbs(binding.SeedFile) ||
+				!pi.VerifySessionFile(binding.SeedFile, binding.SessionID, pane.CurrentPath) {
+				return pane
+			}
+			binding.File = binding.SeedFile
 		}
-
-		return applyPiBinding(pane, binding)
+		pane = applyPiBinding(pane, binding)
+		delete(pane.Meta, "pi.unflushed_file")
+		if binding.File != original {
+			pane.Meta["pi.unflushed_file"] = original
+		}
+		return pane
 	}
 
 	return pane
@@ -158,4 +175,35 @@ func (client *Client) CapturePiPanes() ([]snapshot.Pane, error) {
 	}
 
 	return panes, nil
+}
+
+func resolveUnflushedPi(p *snapshot.Pane) error {
+	file := p.Meta["pi.unflushed_file"]
+	if file == "" {
+		return nil
+	}
+	id := p.Meta["pi.session_id"]
+	if _, err := os.Lstat(file); errors.Is(err, os.ErrNotExist) {
+		file = p.Meta["pi.session_file"]
+	} else if err != nil {
+		return fmt.Errorf("inspect Pi session: %w", err)
+	}
+	if id == "" || !pi.VerifySessionFile(file, id, p.CurrentPath) {
+		return fmt.Errorf("%w: cannot verify %s", pi.ErrUnverified, file)
+	}
+	if p.Agent != nil &&
+		(p.Agent.Kind != snapshot.AgentPi || p.Agent.ID != id || len(p.Agent.Argv) != 4 || p.Agent.Argv[3] != p.Meta["pi.session_file"]) {
+		return pi.ErrUnverified
+	}
+	p.Meta = maps.Clone(p.Meta)
+	p.Meta["pi.session_file"] = file
+	delete(p.Meta, "pi.unflushed_file")
+	p.ProcessArgv = []string{"pi", "--session", file}
+	if p.Agent != nil {
+		a := *p.Agent
+		a.Argv = slices.Clone(a.Argv)
+		a.Argv[3] = file
+		p.Agent = &a
+	}
+	return nil
 }

@@ -633,6 +633,17 @@ func (client *Client) RestoreSession(
 	copy(windows, sessionSnapshot.Windows)
 	sort.Slice(windows, func(i, j int) bool { return windows[i].Index < windows[j].Index })
 
+	// A snapshot taken before the first prompt points to an empty seed.
+	// Prefer the real conversation if Pi flushed it after that snapshot.
+	for i := range windows {
+		windows[i].Panes = slices.Clone(windows[i].Panes)
+		for j := range windows[i].Panes {
+			pane := &windows[i].Panes[j]
+			if err := resolveUnflushedPi(pane); err != nil {
+				return err
+			}
+		}
+	}
 	err := client.restoreFirstWindow(sessionSnapshot.SessionName, windows[0])
 	if err != nil {
 		return err

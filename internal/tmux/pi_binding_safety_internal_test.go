@@ -100,3 +100,45 @@ func TestPiNativeSwitchOrForkReplacesStaleSavedIdentity(t *testing.T) {
 		})
 	}
 }
+
+func TestUnflushedPiNeverRollsBackAFlushedConversation(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	original, seed := filepath.Join(root, "primary.jsonl"), filepath.Join(root, "seed.jsonl")
+	write := func(path, id string) {
+		t.Helper()
+		header, err := json.Marshal(map[string]string{"type": "session", "id": id, "cwd": root})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = os.WriteFile(path, header, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(seed, "mine")
+	source := snapshot.Pane{
+		CurrentPath: root,
+		Meta: map[string]string{
+			"pi.session_file":   seed,
+			"pi.session_id":     "mine",
+			"pi.unflushed_file": original,
+		},
+	}
+	for _, tc := range []struct{ id, want string }{{"", seed}, {"mine", original}, {"different", ""}} {
+		if tc.id != "" {
+			write(original, tc.id)
+		}
+		p := source
+		err := resolveUnflushedPi(&p)
+		if tc.want == "" {
+			if err == nil {
+				t.Fatal("wrong primary identity silently replaced with seed")
+			}
+		} else if err != nil || p.Meta["pi.session_file"] != tc.want {
+			t.Fatalf("want %q: %+v %v", tc.want, p, err)
+		}
+		if source.Meta["pi.unflushed_file"] != original {
+			t.Fatal("mutated source snapshot")
+		}
+	}
+}

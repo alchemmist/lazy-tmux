@@ -1,13 +1,17 @@
 package main
 
 import (
+	"bufio"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"os"
+	"strings"
 
 	"github.com/alchemmist/lazy-tmux/internal/app"
 	"github.com/alchemmist/lazy-tmux/internal/config"
+	"github.com/alchemmist/lazy-tmux/internal/store"
 )
 
 func runPicker(args []string, stdout, stderr io.Writer) int {
@@ -119,6 +123,7 @@ func runQuickSessionPicker(
 	}
 
 	err = tmuxApp.OpenQuickSession(session)
+	err = recoverPickerTarget(tmuxApp, app.PickerTarget{SessionName: session}, err)
 	if err != nil {
 		writeErr(stderr, fmt.Errorf("restore target: %w", err))
 
@@ -138,6 +143,7 @@ func runTUIPicker(tmuxApp *app.App, sortOpts app.PickerSortOptions, stderr io.Wr
 		}
 
 		cancelled, err := tmuxApp.RestoreTargetAnimated(target)
+		err = recoverPickerTarget(tmuxApp, target, err)
 		if err != nil {
 			writeErr(stderr, fmt.Errorf("restore target: %w", err))
 
@@ -179,6 +185,7 @@ func runFZFPicker(
 	}
 
 	err = tmuxApp.RestoreTargetInteractive(target)
+	err = recoverPickerTarget(tmuxApp, target, err)
 	if err != nil {
 		writeErr(stderr, fmt.Errorf("restore target: %w", err))
 
@@ -186,6 +193,31 @@ func runFZFPicker(
 	}
 
 	return 0
+}
+
+// Recovery is interactive only: never consume a piped answer or silently roll back.
+func recoverPickerTarget(a *app.App, target app.PickerTarget, restoreErr error) error {
+	if !errors.Is(restoreErr, store.ErrStaleRestore) {
+		return restoreErr
+	}
+	tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
+	if err != nil {
+		return restoreErr
+	}
+	defer func() { _ = tty.Close() }()
+	if !confirmLastGood(tty, tty, target.SessionName) {
+		return restoreErr
+	}
+	return a.RestoreTargetInteractiveLastGood(target)
+}
+
+func confirmLastGood(input io.Reader, output io.Writer, name string) bool {
+	_, err := fmt.Fprintf(output, "\n%q: latest capture is incomplete. Restore the last complete snapshot? Newer changes may be missing. [y/N] ", name)
+	if err != nil {
+		return false
+	}
+	line, err := bufio.NewReader(input).ReadString('\n')
+	return err == nil && strings.EqualFold(strings.TrimSpace(line), "y")
 }
 
 func pickerHelp(w io.Writer) {

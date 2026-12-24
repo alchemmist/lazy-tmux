@@ -25,4 +25,6 @@ For installation, usage, and the full CLI reference, see [lazy-tmux.xyz](https:/
 
 ### Recovering after an incomplete save
 
-If an agent could not be verified, lazy-tmux keeps the last complete snapshot and records the newer layout separately. Review the checkpoint named in the error. To explicitly accept that newer changes may be missing, run `lazy-tmux restore -session NAME -last-good`. This does not bypass agent identity checks. The picker and automatic restores still reject stale snapshots by default.
+If an agent could not be verified, lazy-tmux keeps the last complete snapshot and records the newer layout separately. Review the checkpoint named in the error. To explicitly accept that newer changes may be missing, run `lazy-tmux restore -session NAME -last-good`. This does not bypass agent identity checks. Interactive pickers offer this recovery with a default-no confirmation. Automatic restores still reject stale snapshots.
+
+Pi normally creates a new history file only on the first conversation message. For an empty interactive session, the managed extension keeps its header and setup entries in a private `lazy-tmux-recovery` directory under the Pi agent home. This leaves Pi's intended file untouched. Restore prefers that original file if Pi subsequently wrote it and verifies its identity; it does not substitute an empty history for a mismatching file. Keep the recovery directory with your Pi data.
