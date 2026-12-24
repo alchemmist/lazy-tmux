@@ -165,7 +165,7 @@ func TestPickerPTYActions(t *testing.T) {
 			a, dir := newTestApp(t)
 			seedPickerAction(t, a, tc)
 			pane := startPickerPTY(t, dir)
-			waitPickerScreen(t, pane, "three")
+			selectPickerRow(t, pane, "[1] one")
 			if tc.windows == "error" {
 				path, err := a.store.SessionPath("alpha")
 				if err != nil {
@@ -184,6 +184,38 @@ func TestPickerPTYActions(t *testing.T) {
 			waitPickerMutation(t, a, pane, tc)
 		})
 	}
+}
+
+// The PTY hosting the picker is itself a live session. It can arrive before
+// the saved fixture; never send a destructive shortcut to an assumed cursor.
+func selectPickerRow(t *testing.T, pane, label string) {
+	t.Helper()
+	waitPickerScreen(t, pane, label)
+	var screen string
+	for deadline := time.Now().Add(4 * time.Second); time.Now().Before(deadline); {
+		screen = testutil.Tmux(t, "capture-pane", "-pJ", "-t", pane)
+		cursor, target := -1, -1
+		for index, line := range strings.Split(screen, "\n") {
+			if strings.Contains(line, "▌") {
+				cursor = index
+			}
+			if strings.Contains(line, label) {
+				target = index
+			}
+		}
+		if cursor >= 0 && target >= 0 {
+			if cursor == target {
+				return
+			}
+			key := "C-k"
+			if cursor < target {
+				key = "C-j"
+			}
+			testutil.Tmux(t, "send-keys", "-t", pane, key)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("could not select %q: %s", label, screen)
 }
 
 func waitPickerMutation(t *testing.T, a *App, pane string, tc actionScenario) {
@@ -265,4 +297,26 @@ func seedPickerAction(t *testing.T, a *App, tc actionScenario) {
 			t.Fatal(err)
 		}
 	}
+}
+
+//nolint:paralleltest // Isolated tmux changes process environment.
+func TestPickerPTYDeletesTwoMarkedSessions(t *testing.T) {
+	testutil.IsolatedTmux(t)
+	a, dir := newTestApp(t)
+	seedPickerAction(t, a, actionScenario{target: "beta"})
+	pane := startPickerPTY(t, dir)
+	selectPickerRow(t, pane, "[1] one")
+	testutil.Tmux(t, "send-keys", "-t", pane, "M-d")
+	selectPickerRow(t, pane, "[1] bwin")
+	testutil.Tmux(t, "send-keys", "-t", pane, "Space", "Enter")
+	for _, name := range []string{"alpha", "beta"} {
+		waitPickerMutation(
+			t,
+			a,
+			pane,
+			actionScenario{name: "bulk delete", target: name, windows: "absent"},
+		)
+	}
+	testutil.Tmux(t, "send-keys", "-t", pane, "?")
+	waitPickerScreen(t, pane, "esc")
 }

@@ -85,12 +85,14 @@ func (s *Store) CheckRestoreCheckpoint(snap snapshot.SessionSnapshot) error {
 	}
 	if checkpoint.CapturedAt.After(snap.CapturedAt) {
 		return fmt.Errorf(
-			"%w: newer incomplete capture at %s; to recover the last complete snapshot explicitly, use lazy-tmux restore -last-good -session %q: %s",
+			"%w: newer incomplete capture at %s; to recover the last complete snapshot explicitly, "+
+				"use lazy-tmux restore -last-good -session %q: %s",
 			ErrStaleRestore,
 			path,
 			snap.SessionName,
 			checkpoint.Reason,
 		)
 	}
+
 	return nil
 }

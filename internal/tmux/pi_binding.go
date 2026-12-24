@@ -44,29 +44,40 @@ func (processes processSnapshot) attachPiBinding(pane snapshot.Pane, encoded str
 			processStartTime(binding.PID) != binding.StartedAt {
 			return pane
 		}
-		// Keep authoritative owner identity even when the file was replaced.
-		// Otherwise Session could fall back to argv and adopt the changed ID.
-		pane.LiveStatusID = binding.SessionID
-		original := binding.File
-		if !piRestoreIntentMatches(pane, original) {
+
+		return bindVerifiedPi(pane, binding)
+	}
+
+	return pane
+}
+
+func bindVerifiedPi(
+	pane snapshot.Pane,
+	binding piBinding,
+) snapshot.Pane {
+	// Keep authoritative owner identity even when the file was replaced.
+	// Otherwise Session could fall back to argv and adopt the changed ID.
+	pane.LiveStatusID = binding.SessionID
+	original := binding.File
+	if !piRestoreIntentMatches(pane, original) {
+		return pane
+	}
+	if original != "" && !pi.VerifySessionFile(original, binding.SessionID, pane.CurrentPath) {
+		// A seed is only valid for a not-yet-created file, never for a
+		// corrupt, replaced or inaccessible history (including dangling symlinks).
+		_, err := os.Lstat(original)
+		if !errors.Is(err, os.ErrNotExist) ||
+			binding.SessionID == "" ||
+			!filepath.IsAbs(binding.SeedFile) ||
+			!pi.VerifySessionFile(binding.SeedFile, binding.SessionID, pane.CurrentPath) {
 			return pane
 		}
-		if original != "" && !pi.VerifySessionFile(original, binding.SessionID, pane.CurrentPath) {
-			// A seed is only valid for a not-yet-created file, never for a
-			// corrupt, replaced or inaccessible history (including dangling symlinks).
-			if _, err := os.Lstat(original); !errors.Is(err, os.ErrNotExist) || binding.SessionID == "" ||
-				!filepath.IsAbs(binding.SeedFile) ||
-				!pi.VerifySessionFile(binding.SeedFile, binding.SessionID, pane.CurrentPath) {
-				return pane
-			}
-			binding.File = binding.SeedFile
-		}
-		pane = applyPiBinding(pane, binding)
-		delete(pane.Meta, "pi.unflushed_file")
-		if binding.File != original {
-			pane.Meta["pi.unflushed_file"] = original
-		}
-		return pane
+		binding.File = binding.SeedFile
+	}
+	pane = applyPiBinding(pane, binding)
+	delete(pane.Meta, "pi.unflushed_file")
+	if binding.File != original {
+		pane.Meta["pi.unflushed_file"] = original
 	}
 
 	return pane
@@ -177,33 +188,36 @@ func (client *Client) CapturePiPanes() ([]snapshot.Pane, error) {
 	return panes, nil
 }
 
-func resolveUnflushedPi(p *snapshot.Pane) error {
-	file := p.Meta["pi.unflushed_file"]
+func resolveUnflushedPi(pane *snapshot.Pane) error {
+	file := pane.Meta["pi.unflushed_file"]
 	if file == "" {
 		return nil
 	}
-	id := p.Meta["pi.session_id"]
-	if _, err := os.Lstat(file); errors.Is(err, os.ErrNotExist) {
-		file = p.Meta["pi.session_file"]
+	sessionID := pane.Meta["pi.session_id"]
+	_, err := os.Lstat(file)
+	if errors.Is(err, os.ErrNotExist) {
+		file = pane.Meta["pi.session_file"]
 	} else if err != nil {
 		return fmt.Errorf("inspect Pi session: %w", err)
 	}
-	if id == "" || !pi.VerifySessionFile(file, id, p.CurrentPath) {
+	if sessionID == "" || !pi.VerifySessionFile(file, sessionID, pane.CurrentPath) {
 		return fmt.Errorf("%w: cannot verify %s", pi.ErrUnverified, file)
 	}
-	if p.Agent != nil &&
-		(p.Agent.Kind != snapshot.AgentPi || p.Agent.ID != id || len(p.Agent.Argv) != 4 || p.Agent.Argv[3] != p.Meta["pi.session_file"]) {
+	if pane.Agent != nil &&
+		(pane.Agent.Kind != snapshot.AgentPi || pane.Agent.ID != sessionID || len(pane.Agent.Argv) != 4 ||
+			pane.Agent.Argv[3] != pane.Meta["pi.session_file"]) {
 		return pi.ErrUnverified
 	}
-	p.Meta = maps.Clone(p.Meta)
-	p.Meta["pi.session_file"] = file
-	delete(p.Meta, "pi.unflushed_file")
-	p.ProcessArgv = []string{"pi", "--session", file}
-	if p.Agent != nil {
-		a := *p.Agent
+	pane.Meta = maps.Clone(pane.Meta)
+	pane.Meta["pi.session_file"] = file
+	delete(pane.Meta, "pi.unflushed_file")
+	pane.ProcessArgv = []string{"pi", "--session", file}
+	if pane.Agent != nil {
+		a := *pane.Agent
 		a.Argv = slices.Clone(a.Argv)
 		a.Argv[3] = file
-		p.Agent = &a
+		pane.Agent = &a
 	}
+
 	return nil
 }

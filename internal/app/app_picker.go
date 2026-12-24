@@ -67,18 +67,25 @@ func (a *App) pickerOutline(opts PickerSortOptions) ([]picker.Session, error) {
 	sessions := make([]picker.Session, 0, len(records))
 	for _, rec := range records {
 		_, restored := live[rec.SessionName]
-		sessions = append(sessions, picker.Session{Record: rec, Windows: windows[rec.SessionName], Restored: restored})
+		sessions = append(
+			sessions,
+			picker.Session{Record: rec, Windows: windows[rec.SessionName], Restored: restored},
+		)
 	}
 
 	return sessions, nil
 }
 
 // streamPicker publishes lightweight rows before inspecting pane processes or agents.
-func (a *App) streamPicker(ctx context.Context, opts PickerSortOptions, emit func(picker.Progress)) error {
+func (a *App) streamPicker(
+	ctx context.Context,
+	opts PickerSortOptions,
+	emit func(picker.Progress),
+) error {
 	ready := make(chan struct{})
 	var outline sync.WaitGroup
 	if source, ok := a.tmux.(interface {
-		StreamWindows(context.Context, func(string, snapshot.Window)) error
+		StreamWindows(ctx context.Context, emit func(string, snapshot.Window)) error
 	}); ok {
 		outline.Go(func() {
 			_ = source.StreamWindows(ctx, func(name string, w snapshot.Window) {
@@ -98,6 +105,7 @@ func (a *App) streamPicker(ctx context.Context, opts PickerSortOptions, emit fun
 		if errors.Is(err, errNoSavedSessions) {
 			return nil
 		}
+
 		return err
 	}
 	sessions := make([]picker.Session, len(records))
@@ -107,6 +115,18 @@ func (a *App) streamPicker(ctx context.Context, opts PickerSortOptions, emit fun
 	}
 	emit(picker.Progress{Outline: sessions})
 	close(ready)
+	a.streamDetails(ctx, sessions, emit)
+
+	return nil
+}
+
+const pickerWorkers = 4
+
+func (a *App) streamDetails(
+	ctx context.Context,
+	sessions []picker.Session,
+	emit func(picker.Progress),
+) {
 	inspect := a.tmux.InspectSession
 	if batch, ok := a.tmux.(interface {
 		NewSessionInspector() func(string) (snapshot.SessionSnapshot, error)
@@ -116,54 +136,68 @@ func (a *App) streamPicker(ctx context.Context, opts PickerSortOptions, emit fun
 	registry := a.integrations.Scope()
 	jobs := make(chan picker.Session, len(sessions))
 	var agents sync.WaitGroup
-	for range min(4, len(sessions)) {
+	for range min(pickerWorkers, len(sessions)) {
 		agents.Go(func() {
-			for s := range jobs {
-				if ctx.Err() == nil {
-					for _, w := range s.Windows {
-						if ctx.Err() != nil {
-							break
-						}
-						status := windowStatuses(registry, []snapshot.Window{w})[w.Index]
-						if status != picker.StatusNone {
-							emit(picker.Progress{Name: s.Record.SessionName, Status: status, Index: w.Index})
-						}
-					}
-				}
+			for session := range jobs {
+				emitWindowStatuses(ctx, registry, session, emit)
 			}
 		})
 	}
-	parallelMap(sessions, 4, func(s picker.Session) bool {
+	parallelMap(sessions, pickerWorkers, func(session picker.Session) bool {
 		if ctx.Err() != nil {
 			return false
 		}
 		var snap snapshot.SessionSnapshot
 		var err error
-		if s.Restored {
-			snap, err = inspect(s.Record.SessionName)
+		if session.Restored {
+			snap, err = inspect(session.Record.SessionName)
 			if errors.Is(err, tmux.ErrSessionNotFound) {
-				s.Restored = false
+				session.Restored = false
 			}
 		}
-		if !s.Restored {
-			snap, err = a.pickerSnapshot(s.Record)
+		if !session.Restored {
+			snap, err = a.pickerSnapshot(session.Record)
 		}
 		if err != nil {
-			emit(picker.Progress{Err: fmt.Errorf("%s: %w", s.Record.SessionName, err)})
+			emit(picker.Progress{Err: fmt.Errorf("%s: %w", session.Record.SessionName, err)})
+
 			return false
 		}
-		s.Windows = snap.Windows
-		s.Record.Windows = len(s.Windows)
-		detail := s
+		session.Windows = snap.Windows
+		session.Record.Windows = len(session.Windows)
+		detail := session
 		emit(picker.Progress{Session: &detail})
-		if s.Restored && ctx.Err() == nil {
-			jobs <- s
+		if session.Restored && ctx.Err() == nil {
+			jobs <- session
 		}
+
 		return true
 	})
 	close(jobs)
 	agents.Wait()
-	return nil
+}
+
+func emitWindowStatuses(
+	ctx context.Context,
+	registry *integration.Registry,
+	session picker.Session,
+	emit func(picker.Progress),
+) {
+	for _, window := range session.Windows {
+		if ctx.Err() != nil {
+			return
+		}
+		status := windowStatuses(registry, []snapshot.Window{window})[window.Index]
+		if status != picker.StatusNone {
+			emit(
+				picker.Progress{
+					Name:   session.Record.SessionName,
+					Status: status,
+					Index:  window.Index,
+				},
+			)
+		}
+	}
 }
 
 func (a *App) pickerRecordsAndLive(
@@ -177,6 +211,7 @@ func (a *App) pickerRecordsAndLive(
 		return nil, nil, errNoSavedSessions
 	}
 	picker.SortSessionRecords(records, opts.Session)
+
 	return records, live, nil
 }
 
@@ -546,6 +581,7 @@ func (a *App) allPickerRecords() ([]snapshot.Record, map[string]struct{}, error)
 		})
 		byName[name] = struct{}{}
 	}
+
 	return records, live, nil
 }
 

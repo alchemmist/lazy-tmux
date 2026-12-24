@@ -1,4 +1,4 @@
-import type { RouteRecord } from "vite-react-ssg";
+import type { RouteObject } from "react-router-dom";
 import { Root } from "./components/Root";
 import { Home } from "./pages/Home";
 import { Features } from "./pages/Features";
@@ -12,7 +12,7 @@ import { About } from "./pages/About";
 
 // Routes mirror the previous static pages 1:1 so every canonical URL keeps
 // working. Root provides the Gravity theme + shared layout chrome.
-export const routes: RouteRecord[] = [
+export const routes: RouteObject[] = [
   {
     path: "/",
     element: <Root />,

@@ -71,7 +71,7 @@ linters:
     exhaustruct:
       allow-empty: true
       exclude:
-        - 'github\.com/alchemmist/lazy-tmux/internal/picker\.(pickerModel|loadingModel|pickerRow|pickerColumnSpec|Target|Session)'
+        - 'github\.com/alchemmist/lazy-tmux/internal/picker\.(Progress|pickerModel|loadingModel|pickerRow|pickerColumnSpec|Target|Session)'
         - 'github\.com/alchemmist/lazy-tmux/internal/tmux\.Client'
         - 'github\.com/alchemmist/lazy-tmux/internal/store\.Store'
         - 'github\.com/alchemmist/lazy-tmux/internal/app\.App'

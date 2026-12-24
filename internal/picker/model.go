@@ -240,24 +240,13 @@ func scheduleSpinner() tea.Cmd {
 func (m pickerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
-		m.width = msg.Width
-		m.height = msg.Height
+		m.width, m.height = msg.Width, msg.Height
 		m.resize()
 		m.renderViewport()
 
 		return m, nil
 	case deleteFinished:
-		m.deleting = nil
-		if msg.err != nil {
-			m.setStatus(msg.err.Error())
-			m.renderViewport()
-		}
-		if (msg.err != nil || msg.refresh) && m.actions.Reload != nil {
-			m.reloadGeneration++
-			m.reloadPending = true
-			return m, loadSessions(m.actions.Reload, m.reloadGeneration)
-		}
-		return m, nil
+		return m.handleDeleteFinished(msg)
 	case progressMsg:
 		return m.handleProgress(msg)
 	case statusTickMsg:
@@ -341,6 +330,22 @@ func (m pickerModel) View() tea.View {
 	view.MouseMode = tea.MouseModeCellMotion
 
 	return view
+}
+
+func (m pickerModel) handleDeleteFinished(msg deleteFinished) (tea.Model, tea.Cmd) {
+	m.deleting = nil
+	if msg.err != nil {
+		m.setStatus(msg.err.Error())
+		m.renderViewport()
+	}
+	if (msg.err != nil || msg.refresh) && m.actions.Reload != nil {
+		m.reloadGeneration++
+		m.reloadPending = true
+
+		return m, loadSessions(m.actions.Reload, m.reloadGeneration)
+	}
+
+	return m, nil
 }
 
 func (m pickerModel) handleSessionsLoaded(msg sessionsLoadedMsg) (tea.Model, tea.Cmd) {
@@ -1065,6 +1070,7 @@ func (m pickerModel) commitAction() (tea.Model, tea.Cmd) {
 	case actionBrowse:
 	case actionDelete:
 		cmd := m.commitDelete()
+
 		return m, cmd
 	case actionRename:
 		m.beginRename()
@@ -1342,17 +1348,17 @@ func ChooseTargetWithLoader(
 			return Target{}, err
 		}
 	}
-	m := newPickerModelWithTheme(sessions, windowSort, actions, themeName)
-	m.reloadPending = true
-	m.reloadGeneration = 1
-	m.loading = len(sessions) == 0
+	model := newPickerModelWithTheme(sessions, windowSort, actions, themeName)
+	model.reloadPending = true
+	model.reloadGeneration = 1
+	model.loading = len(sessions) == 0
 
 	if actions.Stream != nil {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
-		updates := make(chan Progress, 64)
-		m.progress = updates
-		m.stopStream = cancel
+		updates := make(chan Progress, progressBatchSize)
+		model.progress = updates
+		model.stopStream = cancel
 		go func() {
 			defer close(updates)
 			emit := func(p Progress) {
@@ -1361,13 +1367,17 @@ func ChooseTargetWithLoader(
 				case <-ctx.Done():
 				}
 			}
-			if err := actions.Stream(ctx, emit); err != nil {
+			err := actions.Stream(ctx, emit)
+			if err != nil {
 				emit(Progress{Err: err})
 			}
 		}()
 	}
-	return runPicker(m)
+
+	return runPicker(model)
 }
+
+const progressBatchSize = 64
 
 type progressMsg struct {
 	updates    []Progress
@@ -1377,88 +1387,52 @@ type progressMsg struct {
 
 func (m pickerModel) readProgress() tea.Cmd {
 	return func() tea.Msg {
-		p, ok := <-m.progress
-		msg := progressMsg{done: !ok, generation: m.reloadGeneration}
+		update, ok := <-m.progress
+		msg := progressMsg{updates: nil, done: !ok, generation: m.reloadGeneration}
 		if !ok {
 			return msg
 		}
-		msg.updates = append(msg.updates, p)
-		for len(msg.updates) < 64 {
+		msg.updates = append(msg.updates, update)
+		for len(msg.updates) < progressBatchSize {
 			select {
-			case p, ok = <-m.progress:
+			case update, ok = <-m.progress:
 				if !ok {
 					msg.done = true
+
 					return msg
 				}
-				msg.updates = append(msg.updates, p)
+				msg.updates = append(msg.updates, update)
 			default:
 				return msg
 			}
 		}
+
 		return msg
 	}
 }
+
 func (m pickerModel) handleProgress(msg progressMsg) (tea.Model, tea.Cmd) {
 	if msg.generation != m.reloadGeneration {
 		return m, nil
 	}
 	old, had := m.currentRow()
-	for _, p := range msg.updates {
-		if p.Err != nil {
-			m.setLoaderStatus(p.Err.Error())
-		}
-		if p.Outline != nil {
-			m.sessions = append([]Session(nil), p.Outline...)
-		}
-		if p.Status != StatusNone {
-			for i, s := range m.sessions {
-				if s.Record.SessionName == p.Name {
-					if s.Statuses == nil {
-						m.sessions[i].Statuses = make(map[int]WindowStatus)
-					}
-					m.sessions[i].Statuses[p.Index] = p.Status
-					break
-				}
-			}
-		}
-		if p.Window != nil && !m.detailed[p.Name] {
-			for i, s := range m.sessions {
-				if s.Record.SessionName == p.Name && s.Restored {
-					m.sessions[i].Windows = append(s.Windows, *p.Window)
-					break
-				}
-			}
-		}
-		if p.Session != nil {
-			if m.detailed == nil {
-				m.detailed = make(map[string]bool)
-			}
-			m.detailed[p.Session.Record.SessionName] = true
-			for i, s := range m.sessions {
-				if s.Record.SessionName == p.Session.Record.SessionName {
-					m.sessions[i] = *p.Session
-					break
-				}
-			}
-		}
+	for _, update := range msg.updates {
+		m.applyProgress(update)
 	}
 	m.loading = false
 	m.applyFilter()
-	if had && old.target.WindowIndex != nil {
-		for i, r := range m.visible {
-			if r.target.SessionName == old.target.SessionName && r.target.WindowIndex != nil && *r.target.WindowIndex == *old.target.WindowIndex {
-				m.cursor = i
-				break
-			}
-		}
+	if had && (old.selectable || m.action != actionBrowse) {
+		m.restoreRowFocus(old.target)
 	}
 	m.ensureCursorVisible()
 	m.renderViewport()
 	if msg.done {
 		m.reloadPending = false
 		m.progress = nil
+
 		return m, nil
 	}
+
 	return m, m.readProgress()
 }
 
@@ -1476,6 +1450,7 @@ func runPicker(m pickerModel) (Target, error) {
 	if result.deleting != nil {
 		<-result.deleting
 	}
+
 	return result.chosenTarget()
 }
 
@@ -1489,4 +1464,57 @@ func (result pickerModel) chosenTarget() (Target, error) {
 	}
 
 	return result.selected, nil
+}
+
+// Keep focus on the same target as asynchronous rows arrive, including session headers in action modes.
+func (m *pickerModel) restoreRowFocus(target Target) {
+	for index, row := range m.visible {
+		other := row.target
+		if target.SessionName != other.SessionName {
+			continue
+		}
+		if target.WindowIndex == nil && other.WindowIndex == nil ||
+			target.WindowIndex != nil && other.WindowIndex != nil &&
+				*target.WindowIndex == *other.WindowIndex {
+			m.cursor = index
+
+			return
+		}
+	}
+}
+
+func (m *pickerModel) applyProgress(update Progress) {
+	if update.Err != nil {
+		m.setLoaderStatus(update.Err.Error())
+	}
+	if update.Outline != nil {
+		m.sessions = append([]Session(nil), update.Outline...)
+	}
+	name := update.Name
+	if update.Session != nil {
+		name = update.Session.Record.SessionName
+	}
+	for i := range m.sessions {
+		session := &m.sessions[i]
+		if session.Record.SessionName != name {
+			continue
+		}
+		switch {
+		case update.Session != nil:
+			if m.detailed == nil {
+				m.detailed = make(map[string]bool)
+			}
+			m.detailed[name] = true
+			*session = *update.Session
+		case update.Window != nil && session.Restored && !m.detailed[name]:
+			session.Windows = append(session.Windows, *update.Window)
+		case update.Status != StatusNone:
+			if session.Statuses == nil {
+				session.Statuses = make(map[int]WindowStatus)
+			}
+			session.Statuses[update.Index] = update.Status
+		}
+
+		return
+	}
 }

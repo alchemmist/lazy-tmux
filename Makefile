@@ -116,7 +116,7 @@ test-sup-versions:
 	@./scripts/test-tmux-versions.sh
 
 # ---- docs site (Vite + React + Gravity UI, in docs/) ----
-# The site is statically pre-rendered with vite-react-ssg; CI (pages.yml) runs
+# The site is statically pre-rendered with Vite and React DOM; CI (pages.yml) runs
 # the same npm steps. install.sh, CNAME and assets/ live in docs/public.
 docs-install:
 	npm --prefix docs ci

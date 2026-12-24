@@ -485,7 +485,12 @@ func TestRealPiBeforeFirstMessageSaveAndRestore(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitForPiSnapshot(t, client, reg, target, seed, id)
-	if got := strings.TrimSpace(testutil.Tmux(t, "list-windows", "-t", target, "-F", "#{window_name}")); !strings.Contains(got, "keep") {
+	if got := strings.TrimSpace(
+		testutil.Tmux(t, "list-windows", "-t", target, "-F", "#{window_name}"),
+	); !strings.Contains(
+		got,
+		"keep",
+	) {
 		t.Fatal("lost unaffected window", got)
 	}
 	// The same disk snapshot must use Pi's original file if the first message
@@ -493,7 +498,7 @@ func TestRealPiBeforeFirstMessageSaveAndRestore(t *testing.T) {
 	if err = client.KillSession(target); err != nil {
 		t.Fatal(err)
 	}
-	if err = os.MkdirAll(filepath.Dir(original), 0700); err != nil {
+	if err = os.MkdirAll(filepath.Dir(original), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	writePiSession(t, original, id, cwd)

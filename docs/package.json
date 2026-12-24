@@ -5,8 +5,8 @@
   "type": "module",
   "description": "lazy-tmux documentation site (React + Vite + Gravity UI, statically pre-rendered)",
   "scripts": {
-    "dev": "vite-react-ssg dev",
-    "build": "tsc --noEmit && vite-react-ssg build",
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build && node prerender.mjs",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit"
   },
@@ -15,14 +15,13 @@
     "@gravity-ui/uikit": "^8.0.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "react-router-dom": "^6.30.6"
+    "react-router-dom": "^7.18.8"
   },
   "devDependencies": {
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "@vitejs/plugin-react": "^5.0.0",
     "typescript": "^7.0.0",
-    "vite": "^8.0.0",
-    "vite-react-ssg": "^0.9.0"
+    "vite": "^8.0.0"
   }
 }

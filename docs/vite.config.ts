@@ -10,11 +10,6 @@ export default defineConfig({
   build: {
     outDir: "dist",
   },
-  // "nested" emits /features/index.html (not /features.html) so the existing
-  // trailing-slash canonical URLs like https://lazy-tmux.xyz/features/ resolve.
-  ssgOptions: {
-    dirStyle: "nested",
-  },
   // Gravity UI's ESM build has CSS side-effect imports inside its component
   // files. During SSG the server bundle runs in Node, which can't import .css,
   // so bundle the Gravity packages through Vite instead of externalizing them.

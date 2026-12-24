@@ -174,6 +174,7 @@ func assertAgentSaveFileUnchanged(t *testing.T, path string, before []byte) {
 	}
 }
 
+//nolint:paralleltest // Isolated tmux changes process environment.
 func TestLastGoodRestoreRequiresExplicitConsent(t *testing.T) {
 	testutil.IsolatedTmux(t)
 	a, _ := newTestApp(t)
@@ -191,7 +192,11 @@ func TestLastGoodRestoreRequiresExplicitConsent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := a.Restore("recover", false); err == nil || !strings.Contains(err.Error(), "-last-good") {
+	if err := a.Restore(
+		"recover",
+		false,
+	); err == nil ||
+		!strings.Contains(err.Error(), "-last-good") {
 		t.Fatalf("missing recovery hint: %v", err)
 	}
 	if err := a.RestoreLastGood("recover", false); err != nil {
@@ -203,7 +208,7 @@ func TestLastGoodRestoreRequiresExplicitConsent(t *testing.T) {
 	if err := a.tmux.KillSession("recover"); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte("{"), 0600); err != nil {
+	if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := a.RestoreLastGood("recover", false); err == nil {
@@ -214,7 +219,9 @@ func TestLastGoodRestoreRequiresExplicitConsent(t *testing.T) {
 func TestPiRetryRejectsDisappearingAgent(t *testing.T) {
 	t.Parallel()
 	snap := func(cmd string) snapshot.SessionSnapshot {
-		return snapshot.SessionSnapshot{Windows: []snapshot.Window{{Panes: []snapshot.Pane{{ProcessPID: 42, CurrentCmd: cmd}}}}}
+		return snapshot.SessionSnapshot{
+			Windows: []snapshot.Window{{Panes: []snapshot.Pane{{ProcessPID: 42, CurrentCmd: cmd}}}},
+		}
 	}
 	if !samePiPanes(snap("pi"), snap("pi")) || samePiPanes(snap("pi"), snap("zsh")) {
 		t.Fatal("retry must preserve Pi panes")

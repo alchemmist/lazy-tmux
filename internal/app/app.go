@@ -217,20 +217,6 @@ func (a *App) RestoreLastGood(session string, switchClient bool) error {
 	return a.restoreTarget(PickerTarget{SessionName: session}, switchClient, true)
 }
 
-func (a *App) restoreTarget(target PickerTarget, switchClient, lastGood bool) error {
-	preExisted := a.tmux.SessionExists(strings.TrimSpace(target.SessionName))
-	err := a.restoreSession(context.Background(), target, lastGood)
-	if err != nil {
-		return err
-	}
-
-	if switchClient {
-		return a.handoffToTarget(target, false, !preExisted)
-	}
-
-	return nil
-}
-
 func (a *App) Bootstrap(session string) error {
 	target := strings.TrimSpace(session)
 	if target == "" || target == "last" {
@@ -258,6 +244,20 @@ func (a *App) ListRecords() ([]snapshot.Record, error) {
 	return records, nil
 }
 
+func (a *App) restoreTarget(target PickerTarget, switchClient, lastGood bool) error {
+	preExisted := a.tmux.SessionExists(strings.TrimSpace(target.SessionName))
+	err := a.restoreSession(context.Background(), target, lastGood)
+	if err != nil {
+		return err
+	}
+
+	if switchClient {
+		return a.handoffToTarget(target, false, !preExisted)
+	}
+
+	return nil
+}
+
 func (a *App) saveSession(session string, integrationScope *integration.Registry) error {
 	snap, err := a.tmux.CaptureSession(session)
 	if err != nil {
@@ -268,7 +268,8 @@ func (a *App) saveSession(session string, integrationScope *integration.Registry
 	// Pi publishes its binding separately from the pane process. Re-read both
 	// once, but never let a disappearing agent turn into a saved shell.
 	if errors.Is(err, pi.ErrUnverified) {
-		time.Sleep(250 * time.Millisecond)
+		const bindingRetryDelay = 250 * time.Millisecond
+		time.Sleep(bindingRetryDelay)
 		retry, captureErr := a.tmux.CaptureSession(session)
 		if captureErr == nil && samePiPanes(snap, retry) {
 			snap = retry
@@ -323,7 +324,7 @@ func (a *App) restoreSession(ctx context.Context, target PickerTarget, lastGood 
 
 	if !a.tmux.SessionExists(session) {
 		err = a.store.CheckRestoreCheckpoint(snap)
-		if err != nil && !(lastGood && errors.Is(err, store.ErrStaleRestore)) {
+		if err != nil && (!lastGood || !errors.Is(err, store.ErrStaleRestore)) {
 			return fmt.Errorf("check restore checkpoint: %w", err)
 		}
 	}
@@ -439,19 +440,26 @@ func samePiPanes(before, after snapshot.SessionSnapshot) bool {
 		if w.Index != next.Index || len(w.Panes) != len(next.Panes) {
 			return false
 		}
-		for j, p := range w.Panes {
-			q := next.Panes[j]
-			if p.Index != q.Index || p.ProcessPID <= 0 || p.ProcessPID != q.ProcessPID || p.CurrentPath != q.CurrentPath {
-				return false
-			}
-			if matcher.Matches(p) {
-				if !matcher.Matches(q) || (p.LiveStatusID != "" && p.LiveStatusID != q.LiveStatusID) {
-					return false
-				}
-			} else if p.CurrentCmd != q.CurrentCmd || p.RestoreCmd != q.RestoreCmd {
+		for j, pane := range w.Panes {
+			if !sameCapturePane(matcher, pane, next.Panes[j]) {
 				return false
 			}
 		}
 	}
+
 	return true
+}
+
+func sameCapturePane(matcher *pi.Integration, before, after snapshot.Pane) bool {
+	if before.Index != after.Index || before.ProcessPID <= 0 ||
+		before.ProcessPID != after.ProcessPID ||
+		before.CurrentPath != after.CurrentPath {
+		return false
+	}
+	if matcher.Matches(before) {
+		return matcher.Matches(after) &&
+			(before.LiveStatusID == "" || before.LiveStatusID == after.LiveStatusID)
+	}
+
+	return before.CurrentCmd == after.CurrentCmd && before.RestoreCmd == after.RestoreCmd
 }

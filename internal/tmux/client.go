@@ -395,56 +395,74 @@ func (client *Client) InspectSession(name string) (snapshot.SessionSnapshot, err
 	return client.captureSession(name, false, loadProcessSnapshot)
 }
 
-// WindowOutline reads the live picker rows without inspecting pane processes.
+const outlineFormat = "#{session_name}\t#{window_index}\t#{window_active}\t#{window_name}"
+
+func parseOutlineWindow(line string) (string, snapshot.Window, bool) {
+	const fieldCount = 4
+	fields := strings.SplitN(line, "\t", fieldCount)
+	if len(fields) != fieldCount {
+		return "", snapshot.Window{}, false
+	}
+	index, err := strconv.Atoi(fields[1])
+
+	return fields[0], snapshot.Window{
+		Index:      index,
+		Layout:     "",
+		IsActive:   fields[2] == "1",
+		ActivePane: 0,
+		Name:       fields[3],
+		Panes:      nil,
+	}, err == nil
+}
+
 func (client *Client) WindowOutline() (map[string][]snapshot.Window, error) {
-	const sep = "\t"
-	out, err := client.Output("list-windows", "-a", "-F", "#{session_name}"+sep+"#{window_index}"+sep+"#{window_active}"+sep+"#{window_name}")
+	out, err := client.Output("list-windows", "-a", "-F", outlineFormat)
 	if err != nil {
 		return nil, err
 	}
 	windows := make(map[string][]snapshot.Window)
-	for _, line := range strings.Split(out, "\n") {
-		fields := strings.SplitN(line, sep, 4)
-		if len(fields) != 4 {
-			continue
+	for line := range strings.SplitSeq(out, "\n") {
+		name, window, ok := parseOutlineWindow(line)
+		if ok {
+			windows[name] = append(windows[name], window)
 		}
-		index, err := strconv.Atoi(fields[1])
-		if err != nil {
-			continue
-		}
-		windows[fields[0]] = append(windows[fields[0]], snapshot.Window{Index: index, IsActive: fields[2] == "1", Name: fields[3]})
 	}
+
 	return windows, nil
 }
 
-// StreamWindows publishes each row as tmux writes it, without waiting for process inspection.
 func (client *Client) StreamWindows(ctx context.Context, emit func(string, snapshot.Window)) error {
-	cmd := exec.CommandContext(ctx, client.bin, "list-windows", "-a", "-F", "#{session_name}\t#{window_index}\t#{window_active}\t#{window_name}") // #nosec G204 -- configured tmux binary
+	cmd := exec.CommandContext(
+		ctx,
+		client.bin,
+		"list-windows",
+		"-a",
+		"-F",
+		outlineFormat,
+	) // #nosec G204 -- configured tmux binary
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		return err
+		return fmt.Errorf("open tmux stdout: %w", err)
 	}
-	if err = cmd.Start(); err != nil {
-		return err
+	err = cmd.Start()
+	if err != nil {
+		return fmt.Errorf("start tmux window listing: %w", err)
 	}
 	scanner := bufio.NewScanner(stdout)
 	for scanner.Scan() {
-		fields := strings.SplitN(scanner.Text(), "\t", 4)
-		if len(fields) != 4 {
-			continue
-		}
-		idx, err := strconv.Atoi(fields[1])
-		if err == nil {
-			emit(fields[0], snapshot.Window{Index: idx, Name: fields[3], IsActive: fields[2] == "1"})
+		name, window, ok := parseOutlineWindow(scanner.Text())
+		if ok {
+			emit(name, window)
 		}
 	}
-	stdout.Close()
-	return errors.Join(scanner.Err(), cmd.Wait())
+
+	return errors.Join(scanner.Err(), stdout.Close(), cmd.Wait())
 }
 
 // NewSessionInspector shares one lazy process listing across a picker reload.
 func (client *Client) NewSessionInspector() func(string) (snapshot.SessionSnapshot, error) {
 	processes := sync.OnceValues(loadProcessSnapshot)
+
 	return func(name string) (snapshot.SessionSnapshot, error) {
 		return client.captureSession(name, false, processes)
 	}
@@ -639,7 +657,8 @@ func (client *Client) RestoreSession(
 		windows[i].Panes = slices.Clone(windows[i].Panes)
 		for j := range windows[i].Panes {
 			pane := &windows[i].Panes[j]
-			if err := resolveUnflushedPi(pane); err != nil {
+			err := resolveUnflushedPi(pane)
+			if err != nil {
 				return err
 			}
 		}

@@ -4,3 +4,7 @@ dist
 .github
 .DS_Store
 .cache
+docs/node_modules
+docs/dist
+cover.out
+cover.html

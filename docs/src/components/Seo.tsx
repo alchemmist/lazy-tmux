@@ -1,4 +1,3 @@
-import { Head } from "vite-react-ssg";
 
 const SITE = "https://lazy-tmux.xyz";
 const OG_IMAGE = `${SITE}/assets/banner.png`;
@@ -33,7 +32,7 @@ export function Seo({ title, description, slug = "", jsonLd = false }: SeoProps)
   const canonical = slug ? `${SITE}/${slug}/` : `${SITE}/`;
 
   return (
-    <Head>
+    <>
       <title>{title}</title>
       <meta name="description" content={description} />
       <link rel="canonical" href={canonical} />
@@ -48,6 +47,6 @@ export function Seo({ title, description, slug = "", jsonLd = false }: SeoProps)
       {jsonLd && (
         <script type="application/ld+json">{JSON.stringify(LD_JSON)}</script>
       )}
-    </Head>
+    </>
   );
 }

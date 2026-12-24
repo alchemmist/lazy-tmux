@@ -31,6 +31,8 @@ RUN go install gotest.tools/gotestsum@v1.13.0
 
 COPY --chown=appuser:appuser . .
 
+RUN go build -o /usr/local/bin/lazy-tmux ./cmd/lazy-tmux
+
 USER appuser
 
-CMD ["gotestsum", "--format", "testname", "--no-color=false", "--", "-p", "1", "./..."]
+CMD ["sh", "-ec", "scripts/e2e-pi-restore.sh && exec gotestsum --format testname --no-color=false -- -p 1 ./..."]

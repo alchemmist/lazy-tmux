@@ -16,7 +16,7 @@ func runRestore(args []string, stdout, stderr io.Writer) int {
 	flags.SetOutput(io.Discard)
 
 	session := flags.String("session", "", "session to restore")
-	lastGood := flags.Bool("last-good", false, "accept the last complete snapshot despite a newer incomplete capture")
+	lastGood := flags.Bool("last-good", false, "accept the last complete snapshot")
 	switchClient := flags.Bool("switch", true, "switch active client to restored session")
 	dataDir := flags.String("data-dir", "", "snapshot directory")
 	tmuxBin := flags.String("tmux-bin", "", "tmux binary")
@@ -50,13 +50,7 @@ func runRestore(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	if flagPassed(flags, "data-dir") {
-		cfg.DataDir = *dataDir
-	}
-
-	if flagPassed(flags, "tmux-bin") {
-		cfg.TmuxBin = *tmuxBin
-	}
+	applyDirBinOverrides(flags, &cfg, dataDir, tmuxBin)
 
 	if flagPassed(flags, "restore-timeout") {
 		cfg.RestoreTimeout = *restoreTimeout

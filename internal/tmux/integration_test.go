@@ -503,7 +503,9 @@ func TestInspectSessionWithSameNamedWindow(t *testing.T) {
 	testutil.Tmux(t, "new-session", "-d", "-s", "homelab", "-n", "kosm")
 	testutil.Tmux(t, "new-session", "-d", "-s", "kosm", "-n", "pi")
 	env := func(format string) string {
-		return strings.TrimSpace(testutil.Tmux(t, "display-message", "-p", "-t", "=homelab:", format))
+		return strings.TrimSpace(
+			testutil.Tmux(t, "display-message", "-p", "-t", "=homelab:", format),
+		)
 	}
 	pane := env("#{pane_id}")
 	tmuxEnv := env("#{socket_path},#{pid},#{session_id}")

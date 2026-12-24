@@ -196,7 +196,7 @@ func runFZFPicker(
 }
 
 // Recovery is interactive only: never consume a piped answer or silently roll back.
-func recoverPickerTarget(a *app.App, target app.PickerTarget, restoreErr error) error {
+func recoverPickerTarget(tmuxApp *app.App, target app.PickerTarget, restoreErr error) error {
 	if !errors.Is(restoreErr, store.ErrStaleRestore) {
 		return restoreErr
 	}
@@ -208,15 +208,27 @@ func recoverPickerTarget(a *app.App, target app.PickerTarget, restoreErr error) 
 	if !confirmLastGood(tty, tty, target.SessionName) {
 		return restoreErr
 	}
-	return a.RestoreTargetInteractiveLastGood(target)
+
+	err = tmuxApp.RestoreTargetInteractiveLastGood(target)
+	if err != nil {
+		return fmt.Errorf("restore last complete snapshot: %w", err)
+	}
+
+	return nil
 }
 
 func confirmLastGood(input io.Reader, output io.Writer, name string) bool {
-	_, err := fmt.Fprintf(output, "\n%q: latest capture is incomplete. Restore the last complete snapshot? Newer changes may be missing. [y/N] ", name)
+	_, err := fmt.Fprintf(
+		output,
+		"\n%q: latest capture is incomplete. Restore the last complete snapshot? "+
+			"Newer changes may be missing. [y/N] ",
+		name,
+	)
 	if err != nil {
 		return false
 	}
 	line, err := bufio.NewReader(input).ReadString('\n')
+
 	return err == nil && strings.EqualFold(strings.TrimSpace(line), "y")
 }
 

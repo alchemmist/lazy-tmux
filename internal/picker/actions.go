@@ -154,33 +154,10 @@ type deleteFinished struct {
 }
 
 func (m *pickerModel) commitDelete() tea.Cmd {
-	marked := m.marked
-	var plan []deleteTarget
-	kept := make([]Session, 0, len(m.sessions))
-	refresh := m.reloadPending
-	for _, session := range m.sessions {
-		name := session.Record.SessionName
-		var indices []int
-		for _, w := range session.Windows {
-			if _, ok := marked[targetKey(name, w.Index)]; ok {
-				indices = append(indices, w.Index)
-			}
-		}
-		if len(indices) == 0 {
-			kept = append(kept, session)
-			continue
-		}
-		whole := len(indices) == len(session.Windows) && (m.progress == nil || m.detailed[name])
-		plan = append(plan, deleteTarget{name: name, windows: indices, whole: whole})
-		if !whole {
-			refresh = true
-			session.Windows = slices.DeleteFunc(slices.Clone(session.Windows), func(w snapshot.Window) bool { _, ok := marked[targetKey(name, w.Index)]; return ok })
-			session.Record.Windows = len(session.Windows)
-			kept = append(kept, session)
-		}
-	}
+	plan, kept, refresh := m.planDelete()
 	if len(plan) == 0 {
 		m.exitMode()
+
 		return nil
 	}
 	if m.stopStream != nil {
@@ -202,13 +179,57 @@ func (m *pickerModel) commitDelete() tea.Cmd {
 		defer close(done)
 		var errs []error
 		for _, t := range plan {
-			if err := t.execute(actions); err != nil {
+			err := t.execute(actions)
+			if err != nil {
 				errs = append(errs, fmt.Errorf("%s: %w", t.name, err))
 			}
 		}
 		result = deleteFinished{err: errors.Join(errs...), refresh: refresh}
 	}()
-	return func() tea.Msg { <-done; return result }
+
+	return func() tea.Msg {
+		<-done
+
+		return result
+	}
+}
+
+func (m *pickerModel) planDelete() ([]deleteTarget, []Session, bool) {
+	marked := m.marked
+	var plan []deleteTarget
+	kept := make([]Session, 0, len(m.sessions))
+	refresh := m.reloadPending
+	for _, session := range m.sessions {
+		name := session.Record.SessionName
+		var indices []int
+		for _, w := range session.Windows {
+			if _, ok := marked[targetKey(name, w.Index)]; ok {
+				indices = append(indices, w.Index)
+			}
+		}
+		if len(indices) == 0 {
+			kept = append(kept, session)
+
+			continue
+		}
+		whole := len(indices) == len(session.Windows) && (m.progress == nil || m.detailed[name])
+		plan = append(plan, deleteTarget{name: name, windows: indices, whole: whole})
+		if !whole {
+			refresh = true
+			session.Windows = slices.DeleteFunc(
+				slices.Clone(session.Windows),
+				func(w snapshot.Window) bool {
+					_, ok := marked[targetKey(name, w.Index)]
+
+					return ok
+				},
+			)
+			session.Record.Windows = len(session.Windows)
+			kept = append(kept, session)
+		}
+	}
+
+	return plan, kept, refresh
 }
 
 func (t deleteTarget) execute(actions Actions) error {
@@ -216,6 +237,7 @@ func (t deleteTarget) execute(actions Actions) error {
 		if actions.DeleteSession == nil {
 			return errDeleteSessionUnavailable
 		}
+
 		return actions.DeleteSession(t.name)
 	}
 	if actions.DeleteWindow == nil {
@@ -224,10 +246,12 @@ func (t deleteTarget) execute(actions Actions) error {
 	sort.Sort(sort.Reverse(sort.IntSlice(t.windows)))
 	var errs []error
 	for _, idx := range t.windows {
-		if err := actions.DeleteWindow(t.name, idx); err != nil {
+		err := actions.DeleteWindow(t.name, idx)
+		if err != nil {
 			errs = append(errs, fmt.Errorf("window %d: %w", idx, err))
 		}
 	}
+
 	return errors.Join(errs...)
 }
 

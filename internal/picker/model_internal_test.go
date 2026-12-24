@@ -964,19 +964,29 @@ func TestPiWorkingUsesSharedSpinnerAndStopsWhenAwaitingInput(t *testing.T) {
 }
 
 func TestProgressWindowSelectableBeforeStreamCompletes(t *testing.T) {
+	t.Parallel()
 	m := newPickerModel(nil, nil, Actions{})
 	m.reloadPending = true
-	outline := []Session{{Record: snapshot.Record{SessionName: "slow"}, Restored: true}, {Record: snapshot.Record{SessionName: "fast"}, Restored: true}}
+	outline := []Session{
+		{Record: snapshot.Record{SessionName: "slow"}, Restored: true},
+		{Record: snapshot.Record{SessionName: "fast"}, Restored: true},
+	}
 	apply := func(p Progress) {
 		next, _ := m.handleProgress(progressMsg{updates: []Progress{p}})
-		m = next.(pickerModel)
+		var ok bool
+		m, ok = next.(pickerModel)
+		if !ok {
+			t.Fatalf("unexpected %T", next)
+		}
 	}
 	apply(Progress{Outline: outline})
 	apply(Progress{Name: "fast", Window: &snapshot.Window{Index: 3, Name: "ready"}})
 	check := func() {
 		t.Helper()
 		r, ok := m.currentRow()
-		if !ok || !r.selectable || r.target.SessionName != "fast" || r.target.WindowIndex == nil || *r.target.WindowIndex != 3 || !m.reloadPending {
+		if !ok || !r.selectable || r.target.SessionName != "fast" || r.target.WindowIndex == nil ||
+			*r.target.WindowIndex != 3 ||
+			!m.reloadPending {
 			t.Fatalf("unexpected current row: %+v", r)
 		}
 	}
@@ -996,8 +1006,18 @@ func TestBulkDeleteResponsiveWithBlockedBackend(t *testing.T) {
 		}
 	}()
 	var deleted []string
-	m := newTestModel(t, makeSession("a", true, "one"), makeSession("b", true, "two"), makeSession("keep", true, "three"))
-	m.actions.DeleteSession = func(name string) error { <-gate; deleted = append(deleted, name); return nil }
+	m := newTestModel(
+		t,
+		makeSession("a", true, "one"),
+		makeSession("b", true, "two"),
+		makeSession("keep", true, "three"),
+	)
+	m.actions.DeleteSession = func(name string) error {
+		<-gate
+		deleted = append(deleted, name)
+
+		return nil
+	}
 	m.actions.Reload = func() ([]Session, error) { panic("successful bulk deletion must not rescan sessions") }
 	m.markSession("a")
 	m.markSession("b")
@@ -1024,6 +1044,7 @@ func TestBulkDeleteFailureReconcilesInBackground(t *testing.T) {
 		if name == "failed" {
 			return errBoom
 		}
+
 		return nil
 	}
 	m.actions.Reload = func() ([]Session, error) { return []Session{keep}, nil }
@@ -1035,8 +1056,36 @@ func TestBulkDeleteFailureReconcilesInBackground(t *testing.T) {
 		t.Fatal("missing repair reload")
 	}
 	next, _ = next.Update(reload())
-	got := next.(pickerModel)
-	if len(got.sessions) != 1 || got.sessions[0].Record.SessionName != "failed" || !strings.Contains(got.statusMsg, "failed") {
+	got, ok := next.(pickerModel)
+	if !ok {
+		t.Fatalf("unexpected %T", next)
+	}
+	if len(got.sessions) != 1 || got.sessions[0].Record.SessionName != "failed" ||
+		!strings.Contains(got.statusMsg, "failed") {
 		t.Fatal("partial failure not reconciled")
+	}
+}
+
+func TestStreamKeepsSessionRenameTarget(t *testing.T) {
+	t.Parallel()
+	first := makeSession("first", true)
+	selected := makeSession("selected", false, "work")
+	model := newTestModel(t, first, selected)
+	model.enterMode(actionRename)
+	model.focusSession("selected")
+	next, _ := model.handleProgress(
+		progressMsg{
+			updates: []Progress{
+				{Name: "first", Window: &snapshot.Window{Index: 1, Name: "new row"}},
+			},
+		},
+	)
+	got, ok := next.(pickerModel)
+	if !ok {
+		t.Fatalf("unexpected %T", next)
+	}
+	row, ok := got.currentRow()
+	if !ok || row.target.SessionName != "selected" || row.target.WindowIndex != nil {
+		t.Fatalf("rename target moved after window arrived: %+v", row)
 	}
 }
