@@ -1,0 +1,5 @@
+# GitHub supports queue: max; remove when actionlint recognizes the concurrency key.
+paths:
+  .github/workflows/quality-graph-publish.yml:
+    ignore:
+      - '^unexpected key "queue" for "concurrency" section\. expected one of "cancel-in-progress", "group"$'
