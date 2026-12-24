@@ -5,7 +5,7 @@
       "admin"
     ]
   },
-  "graphDigest": "a24a54502cdd81f3c5511a96a398b5952e9100b2b1b01babc883e4527b376b12",
+  "graphDigest": "0cbc3068b5d7f38d454a4d93f27726877dc3f45daf3f9fc3bcc28386c371fe3d",
   "graphVersion": 0,
   "labels": {
     "enabled": false
@@ -32,7 +32,7 @@
         "adapter": "exit-code"
       },
       "step": {
-        "run": "uvx --from quality-graph-cli==0.2.12 --with quality-graph-github==0.2.12 qg validate"
+        "run": "uvx --from quality-graph-cli==0.2.13 --with quality-graph-github==0.2.13 qg validate"
       },
       "title": "Workflow graph validation"
     },
@@ -620,6 +620,6 @@
   "provider": "github",
   "resultSchemaVersion": 0,
   "runtime": {
-    "action": "alchemmist/quality-graph@7f365677342b2b81ac66931a159fb13859f7c1d0"
+    "action": "alchemmist/quality-graph@16acf2f73af9e1c89d61e20758efe26c7fd74c1e"
   }
 }

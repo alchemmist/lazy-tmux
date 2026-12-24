@@ -34,18 +34,21 @@ jobs:
       pull-requests: write  # Create and update the dashboard and apply labels on PRs.
     steps:
       - name: Publish trusted Quality Graph state
-        uses: alchemmist/quality-graph@7f365677342b2b81ac66931a159fb13859f7c1d0
+        uses: alchemmist/quality-graph@16acf2f73af9e1c89d61e20758efe26c7fd74c1e
         with:
           operation: ${{ github.event.action == 'completed' && 'publish' || 'watch' }}
   command:
     concurrency:
       group: quality-graph-command-${{ github.event.issue.number }}
+      queue: max
       cancel-in-progress: false
     outputs:
       recovery-run: ${{ steps.command.outputs.recovery-run }}
       recovery-titles: ${{ steps.command.outputs.recovery-titles }}
     name: Handle Quality Graph command
-    if: github.event_name == 'issue_comment' && github.event.issue.pull_request
+    if: >-
+      github.event_name == 'issue_comment' && github.event.issue.pull_request &&
+      contains(github.event.comment.body, '/qg')
     runs-on: ubuntu-latest
     permissions:
       actions: write  # Rerun failed jobs after command authorization.
@@ -55,7 +58,7 @@ jobs:
     steps:
       - name: Handle trusted Quality Graph command
         id: command
-        uses: alchemmist/quality-graph@7f365677342b2b81ac66931a159fb13859f7c1d0
+        uses: alchemmist/quality-graph@16acf2f73af9e1c89d61e20758efe26c7fd74c1e
         with:
           operation: command
   recover:
