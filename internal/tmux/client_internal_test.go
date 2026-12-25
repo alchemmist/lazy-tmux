@@ -660,6 +660,8 @@ func TestInsideTmux(t *testing.T) {
 }
 
 func TestRestoreGraceIncludesLayoutTime(t *testing.T) {
+	t.Parallel()
+
 	synctest.Test(t, func(t *testing.T) {
 		client := NewClient("tmux")
 		for _, layout := range []time.Duration{0, 750 * time.Millisecond, 2 * time.Second} {

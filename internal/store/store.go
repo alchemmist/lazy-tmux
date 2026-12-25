@@ -67,7 +67,10 @@ func (s *Store) SaveSession(sessionSnapshot snapshot.SessionSnapshot) error {
 }
 
 // SaveSessionChecked validates replacement under the same lock as the write.
-func (s *Store) SaveSessionChecked(sessionSnapshot snapshot.SessionSnapshot, check func(snapshot.SessionSnapshot) error) error {
+func (s *Store) SaveSessionChecked(
+	sessionSnapshot snapshot.SessionSnapshot,
+	check func(snapshot.SessionSnapshot) error,
+) error {
 	if sessionSnapshot.SessionName == "" {
 		return errEmptySessionName
 	}
@@ -88,11 +91,13 @@ func (s *Store) SaveSessionChecked(sessionSnapshot snapshot.SessionSnapshot, che
 			return loadErr
 		}
 		if loadErr == nil {
-			if err := check(previous); err != nil {
-				return err
+			checkErr := check(previous)
+			if checkErr != nil {
+				return checkErr
 			}
 		}
 	}
+
 	return s.saveSessionUnlocked(sessionSnapshot)
 }
 

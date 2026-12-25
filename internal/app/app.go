@@ -24,6 +24,7 @@ import (
 const saveAllWorkerLimit = 4
 
 var (
+	errPiShutdown          = errors.New("changed from Pi to shell")
 	errSessionNameEmpty    = errors.New("session name is empty")
 	errWindowNameEmpty     = errors.New("window name is empty")
 	errSourceSessionEmpty  = errors.New("source session is empty")
@@ -472,27 +473,38 @@ func sameCapturePane(matcher *pi.Integration, before, after snapshot.Pane) bool 
 // then sees only the parent shell, with no failed integration to retry.
 func protectPiOnShutdown(next snapshot.SessionSnapshot) func(snapshot.SessionSnapshot) error {
 	shells := make(map[[2]int]bool)
-	for _, w := range next.Windows {
-		for _, p := range w.Panes {
-			if isShellCommandName(p.CurrentCmd) && p.Meta["pi.session_id"] == "" && p.Agent == nil {
-				shells[[2]int{w.Index, p.Index}] = true
+	for _, window := range next.Windows {
+		for _, pane := range window.Panes {
+			if isShellCommandName(pane.CurrentCmd) && pane.Meta["pi.session_id"] == "" &&
+				pane.Agent == nil {
+				shells[[2]int{window.Index, pane.Index}] = true
 			}
 		}
 	}
 	if len(shells) == 0 {
 		return nil
 	}
+
 	return func(old snapshot.SessionSnapshot) error {
-		for _, w := range old.Windows {
-			for _, p := range w.Panes {
-				if !shells[[2]int{w.Index, p.Index}] {
+		for _, window := range old.Windows {
+			for _, pane := range window.Panes {
+				if !shells[[2]int{window.Index, pane.Index}] {
 					continue
 				}
-				if p.Meta["pi.session_id"] != "" || (p.Agent != nil && p.Agent.Kind == snapshot.AgentPi) {
-					return fmt.Errorf("%s:%d.%d changed from Pi to shell; keeping previous snapshot; if intentional use lazy-tmux save -session %q", old.SessionName, w.Index, p.Index, old.SessionName)
+				if pane.Meta["pi.session_id"] != "" ||
+					(pane.Agent != nil && pane.Agent.Kind == snapshot.AgentPi) {
+					return fmt.Errorf(
+						"%s:%d.%d %w; keeping previous snapshot; if intentional use lazy-tmux save -session %q",
+						old.SessionName,
+						window.Index,
+						pane.Index,
+						errPiShutdown,
+						old.SessionName,
+					)
 				}
 			}
 		}
+
 		return nil
 	}
 }

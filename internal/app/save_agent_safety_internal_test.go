@@ -229,8 +229,25 @@ func TestPiRetryRejectsDisappearingAgent(t *testing.T) {
 }
 
 func TestBulkSaveAfterPiShutdown(t *testing.T) {
+	t.Parallel()
+
 	a, _ := newTestApp(t)
-	snap := snapshot.SessionSnapshot{SessionName: "kit", Windows: []snapshot.Window{{Index: 1, Panes: []snapshot.Pane{{Index: 2, CurrentCmd: "node", RestoreCmd: "pi", Meta: map[string]string{"pi.session_id": "saved"}}}}}}
+	snap := snapshot.SessionSnapshot{
+		SessionName: "kit",
+		Windows: []snapshot.Window{
+			{
+				Index: 1,
+				Panes: []snapshot.Pane{
+					{
+						Index:      2,
+						CurrentCmd: "node",
+						RestoreCmd: "pi",
+						Meta:       map[string]string{"pi.session_id": "saved"},
+					},
+				},
+			},
+		},
+	}
 	if err := a.store.SaveSession(snap); err != nil {
 		t.Fatal(err)
 	}
