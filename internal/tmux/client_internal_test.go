@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/alchemmist/lazy-tmux/internal/snapshot"
@@ -89,7 +90,7 @@ func TestWaitForUnstartedCommand(t *testing.T) {
 	const timeout = 150 * time.Millisecond
 	client.SetRestoreTimeout(timeout)
 	start := time.Now()
-	client.waitForRestoredCommands(t.Context(), "sess", windows)
+	client.waitForRestoredCommands(t.Context(), "sess", windows, start)
 	if elapsed := time.Since(start); elapsed < timeout || elapsed > time.Second {
 		t.Fatalf("timeout wait: %v", elapsed)
 	}
@@ -97,13 +98,13 @@ func TestWaitForUnstartedCommand(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	start = time.Now()
-	client.waitForRestoredCommands(ctx, "sess", windows)
+	client.waitForRestoredCommands(ctx, "sess", windows, start)
 	if elapsed := time.Since(start); elapsed > time.Second {
 		t.Fatalf("cancelled wait: %v", elapsed)
 	}
 	client.SetRestoreTimeout(0)
 	start = time.Now()
-	client.waitForRestoredCommands(t.Context(), "sess", windows)
+	client.waitForRestoredCommands(t.Context(), "sess", windows, start)
 	if elapsed := time.Since(start); elapsed > time.Second {
 		t.Fatalf("disabled wait: %v", elapsed)
 	}
@@ -656,4 +657,18 @@ func TestInsideTmux(t *testing.T) {
 	if !client.InsideTmux() {
 		t.Fatal("InsideTmux must be true when $TMUX is set")
 	}
+}
+
+func TestRestoreGraceIncludesLayoutTime(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		client := NewClient("tmux")
+		for _, layout := range []time.Duration{0, 750 * time.Millisecond, 2 * time.Second} {
+			start := time.Now()
+			time.Sleep(layout)
+			client.waitForRestoredCommands(t.Context(), "sess", nil, start)
+			if got := time.Since(start); got != max(time.Second, layout) {
+				t.Fatalf("layout %v: total %v", layout, got)
+			}
+		}
+	})
 }

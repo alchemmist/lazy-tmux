@@ -27,8 +27,8 @@ func TestDefault(t *testing.T) {
 		t.Fatalf("expected 5m default interval, got %s", cfg.SaveInterval)
 	}
 
-	if cfg.RestoreTimeout != 5*time.Second {
-		t.Fatalf("expected 5s default restore timeout, got %s", cfg.RestoreTimeout)
+	if cfg.RestoreTimeout != time.Second {
+		t.Fatalf("expected 1s default restore timeout, got %s", cfg.RestoreTimeout)
 	}
 	if !reflect.DeepEqual(cfg.SessionPicker.NavigationModifiers, []string{"control"}) {
 		t.Fatalf("session picker modifiers: %#v", cfg.SessionPicker.NavigationModifiers)

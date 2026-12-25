@@ -23,9 +23,9 @@ data_dir = "~/.local/share/lazy-tmux"
 # Autosave interval for the background daemon (Go duration, e.g. "30s", "5m").
 save_interval = "5m"
 
-# How long restore waits for each restored pane command to actually start
+# Startup budget including layout. Wait up to the first second, then check commands
 # before returning. "0s" disables waiting (old fire-and-forget behavior).
-restore_timeout = "5s"
+restore_timeout = "1s"
 
 # Allowlist of commands lazy-tmux may replay on restore. Each entry is a regular
 # expression matched against the full command, anchored so it must match the

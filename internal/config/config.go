@@ -74,7 +74,7 @@ type SessionPickerConfig struct {
 const (
 	defaultTmuxBin        = "tmux"
 	defaultSaveInterval   = 5 * time.Minute
-	defaultRestoreTimeout = 5 * time.Second
+	defaultRestoreTimeout = time.Second
 	defaultClaudeHome     = "~/.claude"
 	defaultAntexHome      = "~/.antex"
 	DefaultTheme          = "dark"

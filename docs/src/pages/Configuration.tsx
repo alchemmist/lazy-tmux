@@ -45,7 +45,7 @@ tmux_bin        = "tmux"                       # tmux binary to use
 data_dir        = "~/.local/share/lazy-tmux"   # where snapshots are stored (~ is expanded)
 theme           = "dark"                       # TUI picker theme: dark or light
 save_interval   = "5m"                         # daemon autosave interval (Go duration)
-restore_timeout = "5s"                         # max wait for restored pane commands to start (0 disables)
+restore_timeout = "1s"                         # total startup wait budget, including layout (0 disables)
 
 # Allowlist of commands lazy-tmux may replay on restore. Each entry is a regular
 # expression matched against the full command, anchored to the whole line.
@@ -139,11 +139,11 @@ navigation_modifiers = ["command", "control"]`}</CodeBlock>
 
         <h3 className="cli-subtitle">Restore settle timeout</h3>
         <p className="muted">
-          On restore, lazy-tmux waits until each pane's command has actually
-          started before returning (bounded by{" "}
-          <InlineCode>restore_timeout</InlineCode> /{" "}
-          <InlineCode>--restore-timeout</InlineCode>), so automation can trust the
-          session is fully restored once the command exits. Set it to{" "}
+          By default, restoring a new session takes at least one second,
+          including layout creation. Increase <InlineCode>restore_timeout</InlineCode>
+          {" "}or <InlineCode>--restore-timeout</InlineCode> to check for running
+          commands after the first second until the budget expires. A shorter
+          budget reduces the minimum wait. Set it to{" "}
           <InlineCode>0</InlineCode> to opt out and return immediately.
         </p>
       </section>

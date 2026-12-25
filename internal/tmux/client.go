@@ -36,7 +36,7 @@ var (
 const fieldSep = "|"
 
 const (
-	defaultRestoreSettleTimeout = 5 * time.Second
+	defaultRestoreSettleTimeout = time.Second
 	restoreSettlePollInterval   = 100 * time.Millisecond
 )
 
@@ -635,6 +635,7 @@ func (client *Client) RestoreSession(
 	ctx context.Context,
 	sessionSnapshot snapshot.SessionSnapshot,
 ) error {
+	started := time.Now()
 	if sessionSnapshot.SessionName == "" {
 		return errEmptySessionName
 	}
@@ -687,7 +688,7 @@ func (client *Client) RestoreSession(
 
 	client.selectRestoredFocus(sessionSnapshot, windows)
 
-	client.waitForRestoredCommands(ctx, sessionSnapshot.SessionName, windows)
+	client.waitForRestoredCommands(ctx, sessionSnapshot.SessionName, windows, started)
 
 	return nil
 }
@@ -1196,19 +1197,31 @@ func (client *Client) waitForRestoredCommands(
 	ctx context.Context,
 	sessionName string,
 	windows []snapshot.Window,
+	started time.Time,
 ) {
 	if client.settleTimeout <= 0 {
 		return
 	}
 
+	// Layout creation counts toward the grace period. Only longer explicit
+	// budgets need process polling after it.
+	deadline := started.Add(client.settleTimeout)
+	if remaining := time.Until(started.Add(min(time.Second, client.settleTimeout))); remaining > 0 {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(remaining):
+		}
+	}
+	if !time.Now().Before(deadline) {
+		return
+	}
 	want := client.expectedPaneCommands(windows)
 	if len(want) == 0 {
 		return
 	}
 
-	deadline := time.Now().Add(client.settleTimeout)
-
-	for {
+	for time.Now().Before(deadline) {
 		if ctx.Err() != nil {
 			return
 		}
@@ -1232,7 +1245,7 @@ func (client *Client) waitForRestoredCommands(
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(restoreSettlePollInterval):
+		case <-time.After(min(restoreSettlePollInterval, time.Until(deadline))):
 		}
 	}
 }
