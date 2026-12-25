@@ -63,6 +63,11 @@ func DefaultDataDir() string {
 }
 
 func (s *Store) SaveSession(sessionSnapshot snapshot.SessionSnapshot) error {
+	return s.SaveSessionChecked(sessionSnapshot, nil)
+}
+
+// SaveSessionChecked validates replacement under the same lock as the write.
+func (s *Store) SaveSessionChecked(sessionSnapshot snapshot.SessionSnapshot, check func(snapshot.SessionSnapshot) error) error {
 	if sessionSnapshot.SessionName == "" {
 		return errEmptySessionName
 	}
@@ -77,6 +82,17 @@ func (s *Store) SaveSession(sessionSnapshot snapshot.SessionSnapshot) error {
 	}
 	defer unlock()
 
+	if check != nil {
+		previous, loadErr := s.loadSessionUnlocked(sessionSnapshot.SessionName, false)
+		if loadErr != nil && !errors.Is(loadErr, os.ErrNotExist) {
+			return loadErr
+		}
+		if loadErr == nil {
+			if err := check(previous); err != nil {
+				return err
+			}
+		}
+	}
 	return s.saveSessionUnlocked(sessionSnapshot)
 }
 

@@ -227,3 +227,22 @@ func TestPiRetryRejectsDisappearingAgent(t *testing.T) {
 		t.Fatal("retry must preserve Pi panes")
 	}
 }
+
+func TestBulkSaveAfterPiShutdown(t *testing.T) {
+	a, _ := newTestApp(t)
+	snap := snapshot.SessionSnapshot{SessionName: "kit", Windows: []snapshot.Window{{Index: 1, Panes: []snapshot.Pane{{Index: 2, CurrentCmd: "node", RestoreCmd: "pi", Meta: map[string]string{"pi.session_id": "saved"}}}}}}
+	if err := a.store.SaveSession(snap); err != nil {
+		t.Fatal(err)
+	}
+	snap.Windows[0].Panes[0] = snapshot.Pane{Index: 2, CurrentCmd: "-zsh"}
+	if err := a.store.SaveSessionChecked(snap, protectPiOnShutdown(snap)); err == nil {
+		t.Fatal("accepted shell")
+	}
+	got, err := a.store.LoadSessionMetadata("kit")
+	if err != nil || got.Windows[0].Panes[0].Meta["pi.session_id"] != "saved" {
+		t.Fatal("lost Pi", err)
+	}
+	if err := a.store.SaveSession(snap); err != nil {
+		t.Fatal(err)
+	}
+}

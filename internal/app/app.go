@@ -180,7 +180,7 @@ func (a *App) SaveAll() (int, error) {
 
 	integrationScope := a.integrations.Scope()
 	errs := parallelMap(sessions, saveAllWorkerLimit, func(session string) error {
-		return a.saveSession(session, integrationScope)
+		return a.saveSession(session, integrationScope, true)
 	})
 	for _, err := range errs {
 		if err != nil {
@@ -192,7 +192,7 @@ func (a *App) SaveAll() (int, error) {
 }
 
 func (a *App) SaveSession(session string) error {
-	return a.saveSession(session, a.integrations.Scope())
+	return a.saveSession(session, a.integrations.Scope(), false)
 }
 
 func (a *App) SaveCurrent() error {
@@ -258,7 +258,7 @@ func (a *App) restoreTarget(target PickerTarget, switchClient, lastGood bool) er
 	return nil
 }
 
-func (a *App) saveSession(session string, integrationScope *integration.Registry) error {
+func (a *App) saveSession(session string, integrationScope *integration.Registry, bulk bool) error {
 	snap, err := a.tmux.CaptureSession(session)
 	if err != nil {
 		return fmt.Errorf("capture session: %w", err)
@@ -288,7 +288,11 @@ func (a *App) saveSession(session string, integrationScope *integration.Registry
 	if a.cfg.Scrollback.Enabled {
 		a.captureShellScrollback(&snap)
 	}
-	err = a.store.SaveSession(snap)
+	var check func(snapshot.SessionSnapshot) error
+	if bulk {
+		check = protectPiOnShutdown(snap)
+	}
+	err = a.store.SaveSessionChecked(snap, check)
 	if err != nil {
 		return fmt.Errorf("save session: %w", err)
 	}
@@ -462,4 +466,33 @@ func sameCapturePane(matcher *pi.Integration, before, after snapshot.Pane) bool 
 	}
 
 	return before.CurrentCmd == after.CurrentCmd && before.RestoreCmd == after.RestoreCmd
+}
+
+// During logout Pi may exit before tmux and the daemon. A fresh capture
+// then sees only the parent shell, with no failed integration to retry.
+func protectPiOnShutdown(next snapshot.SessionSnapshot) func(snapshot.SessionSnapshot) error {
+	shells := make(map[[2]int]bool)
+	for _, w := range next.Windows {
+		for _, p := range w.Panes {
+			if isShellCommandName(p.CurrentCmd) && p.Meta["pi.session_id"] == "" && p.Agent == nil {
+				shells[[2]int{w.Index, p.Index}] = true
+			}
+		}
+	}
+	if len(shells) == 0 {
+		return nil
+	}
+	return func(old snapshot.SessionSnapshot) error {
+		for _, w := range old.Windows {
+			for _, p := range w.Panes {
+				if !shells[[2]int{w.Index, p.Index}] {
+					continue
+				}
+				if p.Meta["pi.session_id"] != "" || (p.Agent != nil && p.Agent.Kind == snapshot.AgentPi) {
+					return fmt.Errorf("%s:%d.%d changed from Pi to shell; keeping previous snapshot; if intentional use lazy-tmux save -session %q", old.SessionName, w.Index, p.Index, old.SessionName)
+				}
+			}
+		}
+		return nil
+	}
 }
