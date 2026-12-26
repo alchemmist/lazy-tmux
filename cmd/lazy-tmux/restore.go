@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -28,15 +27,7 @@ func runRestore(args []string, stdout, stderr io.Writer) int {
 
 	err := flags.Parse(args)
 	if err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			restoreHelp(stdout)
-
-			return 0
-		}
-
-		writeErr(stderr, fmt.Errorf("parse flags: %w", err))
-
-		return 1
+		return flagErrorExit(err, stdout, stderr, restoreHelp)
 	}
 
 	if strings.TrimSpace(*session) == "" {

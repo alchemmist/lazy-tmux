@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/alchemmist/lazy-tmux/internal/snapshot"
+	"github.com/alchemmist/lazy-tmux/internal/tmux"
 )
 
 var errSessionChanged = errors.New("session changed during operation")
@@ -98,7 +99,7 @@ func (a *App) Forget(session string) error {
 
 func (a *App) DeleteSession(session string) error {
 	sessionID, lookupErr := a.tmux.SessionID(session)
-	if lookupErr != nil {
+	if lookupErr != nil && (sessionID == "" || !errors.Is(lookupErr, tmux.ErrIncompleteRestore)) {
 		return fmt.Errorf("lookup session: %w", lookupErr)
 	}
 	if sessionID != "" {
@@ -179,20 +180,10 @@ func (a *App) RenameSession(session, name string) error {
 		return nil
 	}
 
-	srcPath, err := a.store.SessionPath(session)
-	if err != nil {
-		return fmt.Errorf("get source session path: %w", err)
+	same, err := a.sameSnapshotPath(session, name)
+	if err != nil || same {
+		return err
 	}
-
-	dstPath, err := a.store.SessionPath(name)
-	if err != nil {
-		return fmt.Errorf("get dest session path: %w", err)
-	}
-
-	if srcPath == dstPath {
-		return nil
-	}
-
 	exists, err := a.store.SessionExists(name)
 	if err != nil {
 		return fmt.Errorf("check session exists: %w", err)
@@ -294,6 +285,10 @@ func (a *App) NewWindow(session, name string) error {
 		return nil
 	}
 
+	return a.newSavedWindow(session, name)
+}
+
+func (a *App) newSavedWindow(session, name string) error {
 	snap, err := a.store.LoadSession(session)
 	if err != nil {
 		return fmt.Errorf("load session: %w", err)
@@ -390,4 +385,18 @@ func (a *App) Sleep(session string) error {
 	}
 
 	return nil
+}
+
+func (a *App) sameSnapshotPath(session, name string) (bool, error) {
+	srcPath, err := a.store.SessionPath(session)
+	if err != nil {
+		return false, fmt.Errorf("get source session path: %w", err)
+	}
+
+	dstPath, err := a.store.SessionPath(name)
+	if err != nil {
+		return false, fmt.Errorf("get dest session path: %w", err)
+	}
+
+	return srcPath == dstPath, nil
 }

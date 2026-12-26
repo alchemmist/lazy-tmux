@@ -91,7 +91,11 @@ func (s *Store) scanSnapshots() (snapshot.Index, error) {
 			return idx, fmt.Errorf("decode %s: %w", path, err)
 		}
 		name := state.SessionName
-		if name == "" || len(state.Windows) == 0 || s.sessionPath(name) != path {
+		expected, pathErr := s.SessionPath(name)
+		if pathErr != nil {
+			return idx, pathErr
+		}
+		if len(state.Windows) == 0 || expected != path {
 			return idx, fmt.Errorf("%w: %s", errInvalidSnapshot, path)
 		}
 		idx.Sessions[name] = old.Sessions[name]

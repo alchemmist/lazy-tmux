@@ -25,17 +25,14 @@ func runList(args []string, stdout, stderr io.Writer) int {
 
 	err := flags.Parse(args)
 	if err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			listHelp(stdout)
+		return flagErrorExit(err, stdout, stderr, listHelp)
+	}
 
-			return 0
-		}
-
-		writeErr(stderr, fmt.Errorf("parse flags: %w", err))
+	if flags.NArg() != 0 {
+		writeErr(stderr, errUnexpectedArguments)
 
 		return 1
 	}
-
 	cfg, ok := loadConfig(stderr)
 	if !ok {
 		return 1

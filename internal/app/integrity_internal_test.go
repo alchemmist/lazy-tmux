@@ -117,6 +117,12 @@ func TestIncompleteRestoreExcludedFromBulkSave(t *testing.T) {
 		!strings.Contains(err.Error(), "broken2") {
 		t.Fatal(saved, err)
 	}
+	if err := a.DeleteSession("broken1"); err != nil {
+		t.Fatal(err)
+	}
+	if id, err := a.tmux.SessionID("broken1"); id != "" || err != nil {
+		t.Fatal(id, err)
+	}
 }
 
 func TestScrollbackAndKillFailuresPreserveSnapshot(t *testing.T) {

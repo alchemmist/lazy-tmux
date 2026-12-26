@@ -47,7 +47,10 @@ func (s *Store) SaveLayoutCheckpoint(snap snapshot.SessionSnapshot, reason strin
 	if err != nil {
 		return "", fmt.Errorf("create checkpoint directory: %w", err)
 	}
-	path := s.ownedPath(filepath.Join("recovery", "layouts"), snap.SessionName)
+	path, err := s.ownedPath(filepath.Join("recovery", "layouts"), snap.SessionName)
+	if err != nil {
+		return "", err
+	}
 	err = s.CheckRestoreCheckpoint(snap)
 	if err != nil {
 		return path, err
@@ -69,7 +72,10 @@ var ErrStaleRestore = errors.New("refusing stale restore")
 // CheckRestoreCheckpoint prevents an older snapshot from silently presenting a
 // shell as the latest saved workspace after agent identity capture failed.
 func (s *Store) CheckRestoreCheckpoint(snap snapshot.SessionSnapshot) error {
-	path := s.ownedPath(filepath.Join("recovery", "layouts"), snap.SessionName)
+	path, err := s.ownedPath(filepath.Join("recovery", "layouts"), snap.SessionName)
+	if err != nil {
+		return err
+	}
 	data, err := os.ReadFile(
 		path,
 	) // #nosec G304 -- filename is sanitized under the layout checkpoint directory.

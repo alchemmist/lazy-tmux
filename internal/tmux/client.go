@@ -462,15 +462,6 @@ func (client *Client) StreamWindows(ctx context.Context, emit func(string, snaps
 	return errors.Join(scanner.Err(), stdout.Close(), cmd.Wait())
 }
 
-// NewBatchCapture shares an immutable process table only for this save pass.
-func (client *Client) NewBatchCapture() func(string) (snapshot.SessionSnapshot, error) {
-	processes := sync.OnceValues(loadProcessSnapshot)
-
-	return func(name string) (snapshot.SessionSnapshot, error) {
-		return client.captureSession(name, true, processes)
-	}
-}
-
 // NewSessionInspector shares one lazy process listing across a picker reload.
 func (client *Client) NewSessionInspector() func(string) (snapshot.SessionSnapshot, error) {
 	processes := sync.OnceValues(loadProcessSnapshot)
@@ -666,25 +657,9 @@ func (client *Client) RestoreSession(
 		return errSnapshotHasNoWindows
 	}
 
-	windows := make([]snapshot.Window, len(sessionSnapshot.Windows))
-	copy(windows, sessionSnapshot.Windows)
-	sort.Slice(windows, func(i, j int) bool { return windows[i].Index < windows[j].Index })
-
-	// A snapshot taken before the first prompt points to an empty seed.
-	// Prefer the real conversation if Pi flushed it after that snapshot.
-	for i := range windows {
-		windows[i].Panes = slices.Clone(windows[i].Panes)
-		slices.SortFunc(
-			windows[i].Panes,
-			func(left, right snapshot.Pane) int { return left.Index - right.Index },
-		)
-		for j := range windows[i].Panes {
-			pane := &windows[i].Panes[j]
-			err := resolveUnflushedPi(pane)
-			if err != nil {
-				return err
-			}
-		}
+	windows, err := prepareRestoreWindows(sessionSnapshot.Windows)
+	if err != nil {
+		return err
 	}
 	err = client.restoreFirstWindow(sessionSnapshot.SessionName, windows[0])
 	if err != nil {
@@ -717,15 +692,8 @@ func (client *Client) RestoreSession(
 	client.selectRestoredFocus(sessionSnapshot, windows)
 
 	client.waitForRestoredCommands(ctx, sessionSnapshot.SessionName, windows, started)
-	_, err = client.Output(
-		"set-option",
-		"-u",
-		"-t",
-		sessionWindowBaseTarget(sessionSnapshot.SessionName),
-		restoreMarker,
-	)
 
-	return err
+	return client.clearRestoreMarker(sessionSnapshot.SessionName)
 }
 
 func restoreCanceled(ctx context.Context) error {
@@ -841,6 +809,23 @@ func (client *Client) CapturePane(target string) (snapshot.Pane, error) {
 	return pane, nil
 }
 
+const capturePaneFormat = "#{window_index}" + fieldSep +
+	"#{window_layout}" + fieldSep +
+	"#{window_active}" + fieldSep +
+	"#{window_name}" + fieldSep +
+	"#{pane_index}" + fieldSep +
+	"#{pane_active}" + fieldSep +
+	"#{pane_pid}" + fieldSep +
+	"#{pane_tty}" + fieldSep +
+	"#{pane_current_command}" + fieldSep +
+	"#{pane_current_path}" + fieldSep +
+	"#{pane_id}" + fieldSep +
+	"#{socket_path}" + fieldSep +
+	"#{@lazy_tmux_restore_pending}" + fieldSep +
+	"#{?@lazy_tmux_restore_ack,#{@lazy_tmux_restore_ack},#{@antex_restore_ack}}" + fieldSep +
+	"#{@lazy_tmux_agent_binding}" + fieldSep +
+	"#{@antex_binding}" + fieldSep + "#{@lazy_tmux_pi_binding}"
+
 func (client *Client) captureSession(
 	name string,
 	acknowledge bool,
@@ -861,22 +846,7 @@ func (client *Client) captureSession(
 		"-t",
 		sessionID+":",
 		"-F",
-		"#{window_index}"+fieldSep+
-			"#{window_layout}"+fieldSep+
-			"#{window_active}"+fieldSep+
-			"#{window_name}"+fieldSep+
-			"#{pane_index}"+fieldSep+
-			"#{pane_active}"+fieldSep+
-			"#{pane_pid}"+fieldSep+
-			"#{pane_tty}"+fieldSep+
-			"#{pane_current_command}"+fieldSep+
-			"#{pane_current_path}"+fieldSep+
-			"#{pane_id}"+fieldSep+
-			"#{socket_path}"+fieldSep+
-			"#{@lazy_tmux_restore_pending}"+fieldSep+
-			"#{?@lazy_tmux_restore_ack,#{@lazy_tmux_restore_ack},#{@antex_restore_ack}}"+fieldSep+
-			"#{@lazy_tmux_agent_binding}"+fieldSep+
-			"#{@antex_binding}"+fieldSep+"#{@lazy_tmux_pi_binding}",
+		capturePaneFormat,
 	)
 	if err != nil {
 		names, listErr := client.ListSessions()
@@ -1764,4 +1734,40 @@ func (snapshot processSnapshot) agentProcessArgv(rootPID int) ([]string, error) 
 	}
 
 	return processArgv(rootPID)
+}
+
+func prepareRestoreWindows(source []snapshot.Window) ([]snapshot.Window, error) {
+	windows := slices.Clone(source)
+	sort.Slice(windows, func(i, j int) bool { return windows[i].Index < windows[j].Index })
+
+	// A snapshot taken before the first prompt points to an empty seed.
+	// Prefer the real conversation if Pi flushed it after that snapshot.
+	for windowIndex := range windows {
+		windows[windowIndex].Panes = slices.Clone(windows[windowIndex].Panes)
+		slices.SortFunc(
+			windows[windowIndex].Panes,
+			func(left, right snapshot.Pane) int { return left.Index - right.Index },
+		)
+		for j := range windows[windowIndex].Panes {
+			pane := &windows[windowIndex].Panes[j]
+			err := resolveUnflushedPi(pane)
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	return windows, nil
+}
+
+func (client *Client) clearRestoreMarker(name string) error {
+	_, err := client.Output(
+		"set-option",
+		"-u",
+		"-t",
+		sessionWindowBaseTarget(name),
+		restoreMarker,
+	)
+
+	return err
 }

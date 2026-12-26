@@ -476,3 +476,30 @@ func TestCLIForgetMissingSessionSucceeds(t *testing.T) {
 		t.Fatalf("expected exit 0, got %d (stderr=%q)", code, errOut)
 	}
 }
+
+func TestCLIListRejectsInvalidApply(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	code, _, stderr := run(t, "list", "--data-dir", dir, "--apply")
+	if code == 0 || !strings.Contains(stderr, errRebuildRequired.Error()) {
+		t.Fatal(code, stderr)
+	}
+	code, _, stderr = run(
+		t,
+		"list",
+		"--data-dir",
+		dir,
+		"--rebuild-index",
+		"--apply",
+		"extra",
+		"--data-dir",
+		t.TempDir(),
+	)
+	if code == 0 || !strings.Contains(stderr, errUnexpectedArguments.Error()) {
+		t.Fatal(code, stderr)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 0 {
+		t.Fatal(entries, err)
+	}
+}

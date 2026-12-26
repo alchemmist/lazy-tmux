@@ -40,7 +40,7 @@ func (client *Client) SessionID(name string) (string, error) {
 		}
 		if session == name {
 			if marker != "" {
-				return "", fmt.Errorf("%q: %w", name, ErrIncompleteRestore)
+				return sessionID, fmt.Errorf("%q: %w", name, ErrIncompleteRestore)
 			}
 
 			return sessionID, nil

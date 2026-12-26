@@ -39,7 +39,10 @@ func TestLegacyOwnerCheckedBeforeMutation(t *testing.T) {
 	if err := s.ensureLayout(); err != nil {
 		t.Fatal(err)
 	}
-	path := s.sessionPath("a_b")
+	path, pathErr := s.SessionPath("a_b")
+	if pathErr != nil {
+		t.Fatal(pathErr)
+	}
 	if err := writeJSONAtomic(path, sampleSnapshot("a b", time.Now())); err != nil {
 		t.Fatal(err)
 	}
@@ -123,5 +126,30 @@ func TestIndexRecoveryPreviewAndBackup(t *testing.T) {
 	if r, listErr := s.ListRecords(); listErr != nil || len(r) != 1 ||
 		r[0].SessionName != "recover" {
 		t.Fatal(r, listErr)
+	}
+}
+
+func TestLegacyReadFailuresBlockFallback(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	s := New(dir)
+	snap := sampleSnapshot("a b", time.Now())
+	for _, sub := range []string{sessionsDirName, filepath.Join("recovery", "layouts")} {
+		path := filepath.Join(dir, sub, "a_b.json")
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.CheckRestoreCheckpoint(snap); err == nil {
+		t.Fatal("ignored malformed legacy checkpoint")
+	}
+	if _, err := s.LoadSession(snap.SessionName); err == nil || errors.Is(err, os.ErrNotExist) {
+		t.Fatal("ignored malformed legacy snapshot", err)
+	}
+	if err := s.SaveSession(snap); err == nil {
+		t.Fatal("published over unknown legacy owner")
 	}
 }

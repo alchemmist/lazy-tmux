@@ -116,7 +116,10 @@ func (s *Store) DeleteSession(name string) error {
 	}
 	defer unlock()
 
-	path := s.sessionPath(name)
+	path, err := s.SessionPath(name)
+	if err != nil {
+		return err
+	}
 	_, loadErr := s.loadSessionUnlocked(name, false)
 	if loadErr != nil && !errors.Is(loadErr, os.ErrNotExist) {
 		return loadErr
@@ -169,7 +172,7 @@ func (s *Store) SessionPath(name string) (string, error) {
 		return "", errEmptySessionName
 	}
 
-	return s.sessionPath(name), nil
+	return s.ownedPath(sessionsDirName, name)
 }
 
 func (s *Store) SessionExists(name string) (bool, error) {
@@ -233,12 +236,16 @@ func (s *Store) ScrollbackExists(name string) (bool, error) {
 		return false, errEmptySessionName
 	}
 
-	safeName := strings.TrimSuffix(filepath.Base(s.sessionPath(name)), ".json")
+	path, err := s.SessionPath(name)
+	if err != nil {
+		return false, err
+	}
+	safeName := strings.TrimSuffix(filepath.Base(path), ".json")
 
 	scrollRoot := filepath.Clean(filepath.Join(s.baseDir, scrollbackDir))
 	sessionDir := filepath.Clean(filepath.Join(scrollRoot, safeName))
 
-	_, err := os.Stat(sessionDir)
+	_, err = os.Stat(sessionDir)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return false, nil
@@ -396,7 +403,10 @@ func (s *Store) loadSession(name string, hydrate bool) (snapshot.SessionSnapshot
 
 func (s *Store) loadSessionUnlocked(name string, hydrate bool) (snapshot.SessionSnapshot, error) {
 	var out snapshot.SessionSnapshot
-	path := s.sessionPath(name)
+	path, err := s.SessionPath(name)
+	if err != nil {
+		return out, err
+	}
 
 	data, err := os.ReadFile(
 		path,
@@ -498,10 +508,6 @@ func (s *Store) indexPath() string {
 	return filepath.Join(s.baseDir, indexFileName)
 }
 
-func (s *Store) sessionPath(name string) string {
-	return s.ownedPath(sessionsDirName, name)
-}
-
 var (
 	ErrOwnerMismatch   = errors.New("snapshot filename belongs to another session")
 	ErrOutdatedCapture = errors.New("refusing to overwrite a newer capture")
@@ -522,30 +528,44 @@ func sanitizeName(name string) string {
 
 // Reuse a legacy file only when it explicitly identifies this owner. Never
 // adopt a neighbouring snapshot based on its lossy filename alone.
-func (s *Store) ownedPath(dir, name string) string {
+func (s *Store) ownedPath(dir, name string) (string, error) {
 	key := sanitizeName(name)
 	path := filepath.Join(s.baseDir, dir, key+".json")
 	old := legacyName(name)
 	if old == key {
-		return path
+		return path, nil
 	}
 	_, err := os.Stat(path)
+	if err == nil {
+		return path, nil
+	}
 	if !errors.Is(err, os.ErrNotExist) {
-		return path
+		return "", fmt.Errorf("stat snapshot: %w", err)
 	}
 	legacy := filepath.Join(s.baseDir, dir, old+".json")
 	data, err := os.ReadFile(legacy) // #nosec G304 -- legacyName replaces separators.
-	if err == nil {
-		var owner struct {
-			Session string `json:"session"`
-			Name    string `json:"session_name"`
-		}
-		if json.Unmarshal(data, &owner) == nil && (owner.Name == name || owner.Session == name) {
-			return legacy
-		}
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENAMETOOLONG) {
+		return path, nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read legacy file: %w", err)
+	}
+	var owner struct {
+		Session string `json:"session"`
+		Name    string `json:"session_name"`
+	}
+	err = json.Unmarshal(data, &owner)
+	if err != nil {
+		return "", fmt.Errorf("decode legacy file %s: %w", legacy, err)
+	}
+	if owner.Name == name || owner.Session == name {
+		return legacy, nil
+	}
+	if owner.Name == "" && owner.Session == "" {
+		return "", ErrOwnerMismatch
 	}
 
-	return path
+	return path, nil
 }
 
 func legacyName(name string) string {
@@ -570,10 +590,11 @@ type scrollbackEntry struct {
 func (s *Store) planScrollbackUnlocked(
 	sessionSnapshot *snapshot.SessionSnapshot,
 ) (string, []scrollbackEntry, error) {
-	safeName := strings.TrimSuffix(
-		filepath.Base(s.sessionPath(sessionSnapshot.SessionName)),
-		".json",
-	)
+	path, err := s.SessionPath(sessionSnapshot.SessionName)
+	if err != nil {
+		return "", nil, err
+	}
+	safeName := strings.TrimSuffix(filepath.Base(path), ".json")
 	generation := "gen-" + rand.Text()
 	entries := make([]scrollbackEntry, 0)
 
@@ -871,7 +892,7 @@ func (s *Store) saveSessionUnlocked(sessionSnapshot snapshot.SessionSnapshot) er
 		return err
 	}
 
-	path := s.sessionPath(sessionSnapshot.SessionName)
+	path := filepath.Join(s.baseDir, sessionsDirName, safeName+".json")
 	err = backupLegacyAntex(path)
 	if err != nil {
 		return err
@@ -893,8 +914,10 @@ func (s *Store) saveSessionUnlocked(sessionSnapshot snapshot.SessionSnapshot) er
 		if history != "" {
 			_ = os.RemoveAll(history)
 		}
+
 		return fmt.Errorf("rename tmp file: %w", err)
 	}
 	s.retireHistory(safeName, history)
+
 	return s.updateIndex(sessionSnapshot, path)
 }

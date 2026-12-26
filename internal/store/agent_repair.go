@@ -75,12 +75,16 @@ func savedPane(state *snapshot.SessionSnapshot, windowIndex, paneIndex int) *sna
 }
 
 func (s *Store) backupAgentRepair(session string) error {
-	root, err := os.OpenRoot(filepath.Dir(s.sessionPath(session)))
+	path, err := s.SessionPath(session)
+	if err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(filepath.Dir(path))
 	if err != nil {
 		return fmt.Errorf("open repair directory: %w", err)
 	}
 	defer func() { _ = root.Close() }()
-	name := filepath.Base(s.sessionPath(session))
+	name := filepath.Base(path)
 	original, err := root.ReadFile(name)
 	if err != nil {
 		return fmt.Errorf("read repair backup: %w", err)

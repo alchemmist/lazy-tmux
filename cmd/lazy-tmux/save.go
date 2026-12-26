@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -28,15 +27,7 @@ func runSave(args []string, stdout, stderr io.Writer) int {
 
 	err := flags.Parse(args)
 	if err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			saveHelp(stdout)
-
-			return 0
-		}
-
-		writeErr(stderr, fmt.Errorf("parse flags: %w", err))
-
-		return 1
+		return flagErrorExit(err, stdout, stderr, saveHelp)
 	}
 
 	cfg, ok := loadConfig(stderr)

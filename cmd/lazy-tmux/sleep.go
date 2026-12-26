@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -27,15 +26,7 @@ func runSleep(args []string, stdout, stderr io.Writer) int {
 
 	err := flags.Parse(args)
 	if err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			sleepHelp(stdout)
-
-			return 0
-		}
-
-		writeErr(stderr, fmt.Errorf("parse flags: %w", err))
-
-		return 1
+		return flagErrorExit(err, stdout, stderr, sleepHelp)
 	}
 
 	if strings.TrimSpace(*session) == "" {

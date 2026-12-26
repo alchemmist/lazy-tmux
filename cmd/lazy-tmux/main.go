@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -182,4 +183,15 @@ Commands:
 
 Run 'lazy-tmux <command> -h' for more details.
 `, asciiMoon)
+}
+
+func flagErrorExit(err error, stdout, stderr io.Writer, help func(io.Writer)) int {
+	if errors.Is(err, flag.ErrHelp) {
+		help(stdout)
+
+		return 0
+	}
+	writeErr(stderr, fmt.Errorf("parse flags: %w", err))
+
+	return 1
 }

@@ -47,7 +47,6 @@ type tmuxSessionManager interface {
 }
 
 type tmuxSessionCapturer interface {
-	NewBatchCapture() func(string) (snapshot.SessionSnapshot, error)
 	InspectSession(name string) (snapshot.SessionSnapshot, error)
 	CaptureSession(name string) (snapshot.SessionSnapshot, error)
 	CapturePaneScrollback(target string, lines int) (string, error)
@@ -183,7 +182,8 @@ func (a *App) SaveAll() (int, error) {
 	}
 
 	integrationScope := a.integrations.Scope()
-	capture := a.tmux.NewBatchCapture()
+	// Resolve foreground arguments from a fresh process listing for each session.
+	capture := a.tmux.CaptureSession
 	errs := parallelMap(sessions, saveAllWorkerLimit, func(session string) error {
 		return a.saveSession(session, integrationScope, true, capture)
 	})
