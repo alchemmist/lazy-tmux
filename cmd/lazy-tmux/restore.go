@@ -56,13 +56,19 @@ func runRestore(args []string, stdout, stderr io.Writer) int {
 		cfg.RestoreTimeout = *restoreTimeout
 	}
 
+	err = prepareValidated(flags, stderr)
+	if err != nil {
+		writeErr(stderr, err)
+
+		return 1
+	}
 	tmuxApp := app.New(cfg)
 
 	restore := tmuxApp.Restore
 	if *lastGood {
 		restore = tmuxApp.RestoreLastGood
 	}
-	err = restore(strings.TrimSpace(*session), *switchClient)
+	err = restore(*session, *switchClient)
 	if err != nil {
 		writeErr(stderr, fmt.Errorf("restore session: %w", err))
 

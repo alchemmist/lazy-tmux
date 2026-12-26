@@ -59,6 +59,12 @@ func runDaemon(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
+	err = prepareValidated(flags, stderr)
+	if err != nil {
+		writeErr(stderr, err)
+
+		return 1
+	}
 	a := app.New(cfg)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

@@ -58,9 +58,15 @@ func runSleep(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
+	err = prepareValidated(flags, stderr)
+	if err != nil {
+		writeErr(stderr, err)
+
+		return 1
+	}
 	a := app.New(cfg)
 
-	err = a.Sleep(strings.TrimSpace(*session))
+	err = a.Sleep(*session)
 	if err != nil {
 		writeErr(stderr, fmt.Errorf("sleep session: %w", err))
 

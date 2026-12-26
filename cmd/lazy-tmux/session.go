@@ -60,9 +60,15 @@ func runSessionOp(
 		cfg.RestoreTimeout = *restoreTimeout
 	}
 
+	err = prepareValidated(flags, stderr)
+	if err != nil {
+		writeErr(stderr, err)
+
+		return 1
+	}
 	a := app.New(cfg)
 
-	err = operation(a, strings.TrimSpace(*session))
+	err = operation(a, *session)
 	if err != nil {
 		writeErr(stderr, fmt.Errorf("%s session: %w", name, err))
 

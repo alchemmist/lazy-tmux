@@ -24,6 +24,12 @@ func runSetup(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
+	err = prepareValidated(flags, stderr)
+	if err != nil {
+		writeErr(stderr, err)
+
+		return 1
+	}
 	const daemonCmd = "run-shell -b 'lazy-tmux daemon --interval 3m --scrollback " +
 		">/tmp/lazy-tmux.log 2>&1 || tmux display-message \"lazy-tmux daemon already running\"'"
 

@@ -70,6 +70,12 @@ func runPicker(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
+	err = prepareValidated(flags, stderr)
+	if err != nil {
+		writeErr(stderr, err)
+
+		return 1
+	}
 	tmuxApp := app.New(cfg)
 
 	return runPickerMode(tmuxApp, *fzfEngine, *windows, *sessionsOnly, *startNext, sortOpts, stderr)

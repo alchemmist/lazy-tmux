@@ -119,3 +119,18 @@ func TestSetupBinaryStopsWhenPiHomeIsNotADirectory(t *testing.T) {
 		t.Fatalf("installed extension: %v, %v", installed, err)
 	}
 }
+
+func TestInvalidCommandDoesNotInstallPi(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PI_CODING_AGENT_DIR", filepath.Join(home, "pi"))
+	t.Setenv("LAZY_TMUX_CONFIG", filepath.Join(home, "config.toml"))
+	for _, args := range [][]string{{"save", "--unknown"}, {"sleep"}, {"restore", "--session", "work", "extra"}} {
+		if code, _, _ := run(t, args...); code == 0 {
+			t.Fatal(args)
+		}
+		if _, err := os.Stat(filepath.Join(home, "pi")); !os.IsNotExist(err) {
+			t.Fatal("invalid command installed Pi", args, err)
+		}
+	}
+}

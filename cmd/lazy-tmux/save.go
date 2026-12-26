@@ -53,13 +53,19 @@ func runSave(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
+	err = prepareValidated(flags, stderr)
+	if err != nil {
+		writeErr(stderr, err)
+
+		return 1
+	}
 	tmuxApp := app.New(cfg)
 
 	switch {
 	case *all:
 		err = saveAllSessions(tmuxApp, stdout)
 	case strings.TrimSpace(*session) != "":
-		err = tmuxApp.SaveSession(strings.TrimSpace(*session))
+		err = tmuxApp.SaveSession(*session)
 	default:
 		err = tmuxApp.SaveCurrent()
 	}
@@ -76,12 +82,12 @@ func runSave(args []string, stdout, stderr io.Writer) int {
 func saveAllSessions(tmuxApp *app.App, stdout io.Writer) error {
 	saved, err := tmuxApp.SaveAll()
 	if err != nil {
-		return err //nolint:wrapcheck // the caller wraps all save paths uniformly
+		return fmt.Errorf("saved %d session(s): %w", saved, err)
 	}
 
 	if saved == 0 {
 		_, _ = fmt.Fprintln(stdout,
-			"no running tmux sessions found "+
+			"no running tmux sessions found or all saves superseded "+
 				"(if you do have sessions, set tmux_bin / --tmux-bin to your tmux binary)")
 	} else {
 		_, _ = fmt.Fprintf(stdout, "saved %d session(s)\n", saved)

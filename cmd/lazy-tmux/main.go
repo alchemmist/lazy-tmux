@@ -133,13 +133,6 @@ func runCLI(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	err := preparePi(cmdName, args[1:], stderr)
-	if err != nil {
-		writeErr(stderr, err)
-
-		return 1
-	}
-
 	return cmd(args[1:], stdout, stderr)
 }
 
