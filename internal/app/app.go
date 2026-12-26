@@ -41,10 +41,13 @@ type tmuxSessionManager interface {
 	SessionsLastAttached() map[string]time.Time
 	CurrentSession() (string, error)
 	SessionExists(name string) bool
+	SessionID(name string) (string, error)
+	KillSessionID(sessionID string) error
 	SocketPath() string
 }
 
 type tmuxSessionCapturer interface {
+	NewBatchCapture() func(string) (snapshot.SessionSnapshot, error)
 	InspectSession(name string) (snapshot.SessionSnapshot, error)
 	CaptureSession(name string) (snapshot.SessionSnapshot, error)
 	CapturePaneScrollback(target string, lines int) (string, error)
@@ -180,20 +183,32 @@ func (a *App) SaveAll() (int, error) {
 	}
 
 	integrationScope := a.integrations.Scope()
+	capture := a.tmux.NewBatchCapture()
 	errs := parallelMap(sessions, saveAllWorkerLimit, func(session string) error {
-		return a.saveSession(session, integrationScope, true)
+		return a.saveSession(session, integrationScope, true, capture)
 	})
-	for _, err := range errs {
-		if err != nil {
-			return 0, err
+	saved := 0
+	for index, err := range errs {
+		if err == nil {
+			saved++
+
+			continue
 		}
+		// A concurrent bulk or manual save already published a newer version.
+		// Do not count this pass as a write or allow this exception in Sleep.
+		if errors.Is(err, store.ErrOutdatedCapture) {
+			errs[index] = nil
+
+			continue
+		}
+		errs[index] = fmt.Errorf("session %q: %w", sessions[index], err)
 	}
 
-	return len(sessions), nil
+	return saved, errors.Join(errs...)
 }
 
 func (a *App) SaveSession(session string) error {
-	return a.saveSession(session, a.integrations.Scope(), false)
+	return a.saveSession(session, a.integrations.Scope(), false, a.tmux.CaptureSession)
 }
 
 func (a *App) SaveCurrent() error {
@@ -246,7 +261,7 @@ func (a *App) ListRecords() ([]snapshot.Record, error) {
 }
 
 func (a *App) restoreTarget(target PickerTarget, switchClient, lastGood bool) error {
-	preExisted := a.tmux.SessionExists(strings.TrimSpace(target.SessionName))
+	preExisted := a.tmux.SessionExists(target.SessionName)
 	err := a.restoreSession(context.Background(), target, lastGood)
 	if err != nil {
 		return err
@@ -259,8 +274,13 @@ func (a *App) restoreTarget(target PickerTarget, switchClient, lastGood bool) er
 	return nil
 }
 
-func (a *App) saveSession(session string, integrationScope *integration.Registry, bulk bool) error {
-	snap, err := a.tmux.CaptureSession(session)
+func (a *App) saveSession(
+	session string,
+	integrationScope *integration.Registry,
+	bulk bool,
+	capture func(string) (snapshot.SessionSnapshot, error),
+) error {
+	snap, err := capture(session)
 	if err != nil {
 		return fmt.Errorf("capture session: %w", err)
 	}
@@ -287,7 +307,10 @@ func (a *App) saveSession(session string, integrationScope *integration.Registry
 	}
 
 	if a.cfg.Scrollback.Enabled {
-		a.captureShellScrollback(&snap)
+		err = a.captureShellScrollback(&snap)
+		if err != nil {
+			return err
+		}
 	}
 	var check func(snapshot.SessionSnapshot) error
 	if bulk {
@@ -306,13 +329,17 @@ func (a *App) restoreSessionForTarget(ctx context.Context, target PickerTarget) 
 }
 
 func (a *App) restoreSession(ctx context.Context, target PickerTarget, lastGood bool) error {
-	session := strings.TrimSpace(target.SessionName)
+	session := target.SessionName
 	if session == "" {
 		return errSessionNameEmpty
 	}
 
 	// A live-only target needs a handoff, not a saved restore recipe.
-	if a.tmux.SessionExists(session) {
+	sessionID, err := a.tmux.SessionID(session)
+	if err != nil {
+		return fmt.Errorf("lookup session: %w", err)
+	}
+	if sessionID != "" {
 		exists, err := a.store.SessionExists(session)
 		if err != nil {
 			return fmt.Errorf("check saved session: %w", err)
@@ -327,7 +354,7 @@ func (a *App) restoreSession(ctx context.Context, target PickerTarget, lastGood 
 		return fmt.Errorf("load session: %w", err)
 	}
 
-	if !a.tmux.SessionExists(session) {
+	if sessionID == "" {
 		err = a.store.CheckRestoreCheckpoint(snap)
 		if err != nil && (!lastGood || !errors.Is(err, store.ErrStaleRestore)) {
 			return fmt.Errorf("check restore checkpoint: %w", err)
@@ -351,7 +378,7 @@ func (a *App) handoffToTarget(
 	allowAttach bool,
 	synchronizeSize bool,
 ) error {
-	session := strings.TrimSpace(target.SessionName)
+	session := target.SessionName
 
 	switchTarget := session
 	if target.WindowIndex != nil {
@@ -385,7 +412,7 @@ func (a *App) handoffToTarget(
 	return nil
 }
 
-func (a *App) captureShellScrollback(snap *snapshot.SessionSnapshot) {
+func (a *App) captureShellScrollback(snap *snapshot.SessionSnapshot) error {
 	lines := a.cfg.Scrollback.Lines
 	if lines <= 0 {
 		lines = 5000
@@ -402,7 +429,7 @@ func (a *App) captureShellScrollback(snap *snapshot.SessionSnapshot) {
 
 			out, err := a.tmux.CapturePaneScrollback(target, lines)
 			if err != nil {
-				continue
+				return fmt.Errorf("capture scrollback %s: %w", target, err)
 			}
 
 			out = strings.TrimRight(out, "\n")
@@ -418,6 +445,8 @@ func (a *App) captureShellScrollback(snap *snapshot.SessionSnapshot) {
 			}
 		}
 	}
+
+	return nil
 }
 
 func isShellCommandName(cmd string) bool {
