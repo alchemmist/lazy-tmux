@@ -26,9 +26,14 @@ func (a *App) RunDaemon(ctx context.Context, interval time.Duration) error {
 	defer ticker.Stop()
 
 	for ctx.Err() == nil {
-		_, err := a.SaveAll()
+		saved, err := a.SaveAll()
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "lazy-tmux daemon save error: %v\n", err)
+			fmt.Fprintf(
+				os.Stderr,
+				"lazy-tmux daemon saved %d session(s), save error: %v\n",
+				saved,
+				err,
+			)
 		}
 		select {
 		case <-ctx.Done():

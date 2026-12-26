@@ -25,6 +25,18 @@ const COMMANDS: { cmd: ReactNode; desc: ReactNode }[] = [
     cmd: <InlineCode>{"daemon [--interval DURATION]"}</InlineCode>,
     desc: "Periodically save all sessions in the background",
   },
+  {
+    cmd: <InlineCode>restore --session NAME --last-good</InlineCode>,
+    desc: "Explicitly accept an older complete snapshot after an incomplete save. Agent identity checks still apply.",
+  },
+  {
+    cmd: <InlineCode>forget --session NAME</InlineCode>,
+    desc: "Delete the saved snapshot and scrollback, not the live session. Autosave can recreate the snapshot.",
+  },
+  {
+    cmd: <InlineCode>list --rebuild-index [--apply]</InlineCode>,
+    desc: "Preview the index from saved snapshots. Add --apply to back up and replace the index.",
+  },
   { cmd: <InlineCode>list</InlineCode>, desc: "List saved sessions" },
   {
     cmd: (
@@ -114,6 +126,15 @@ export function Cli() {
             ))}
           </tbody>
         </table>
+
+        <h3 className="cli-subtitle">Automatic Pi setup</h3>
+        <p>
+          Setup, save, sleep, restore, wakeup, picker, bootstrap and daemon install
+          the identity extension in the Pi agent home when enabled. To opt out,
+          put the following in your configuration before running those commands:
+        </p>
+        <CodeBlock>{`[integrations.pi]
+enabled = false`}</CodeBlock>
 
         <h3 className="cli-subtitle">Sorting examples</h3>
         <CodeBlock>{`# Sort sessions by name, then by captured time (newest first)

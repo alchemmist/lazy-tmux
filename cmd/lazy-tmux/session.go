@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -32,15 +31,12 @@ func runSessionOp(
 
 	err := flags.Parse(args)
 	if err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			printSessionHelp(name, restores, stdout)
-
-			return 0
-		}
-
-		writeErr(stderr, fmt.Errorf("parse flags: %w", err))
-
-		return 1
+		return flagErrorExit(
+			err,
+			stdout,
+			stderr,
+			func(w io.Writer) { printSessionHelp(name, restores, w) },
+		)
 	}
 
 	if strings.TrimSpace(*session) == "" {
@@ -60,9 +56,15 @@ func runSessionOp(
 		cfg.RestoreTimeout = *restoreTimeout
 	}
 
+	err = prepareValidated(flags, stderr)
+	if err != nil {
+		writeErr(stderr, err)
+
+		return 1
+	}
 	a := app.New(cfg)
 
-	err = operation(a, strings.TrimSpace(*session))
+	err = operation(a, *session)
 	if err != nil {
 		writeErr(stderr, fmt.Errorf("%s session: %w", name, err))
 

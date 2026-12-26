@@ -338,7 +338,7 @@ func TestSessionTargets(t *testing.T) {
 		t.Fatalf("sessionTarget: got %q", got)
 	}
 
-	if got := sessionTarget("=foo"); got != "=foo" {
+	if got := sessionTarget("=foo"); got != "==foo" {
 		t.Fatalf("sessionTarget already-prefixed: got %q", got)
 	}
 

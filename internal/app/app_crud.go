@@ -4,44 +4,38 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"strings"
 
 	"github.com/alchemmist/lazy-tmux/internal/snapshot"
+	"github.com/alchemmist/lazy-tmux/internal/tmux"
 )
 
+var errSessionChanged = errors.New("session changed during operation")
+
 func (a *App) DeleteWindow(session string, windowIndex int) error {
-	if a.tmux.SessionExists(session) {
-		handled, err := a.deleteLiveWindow(session, windowIndex)
-		if handled {
-			return err
-		}
-	}
-
-	return a.deleteSnapshotWindow(session, windowIndex)
-}
-
-func (a *App) deleteLiveWindow(session string, windowIndex int) (bool, error) {
-	err := a.tmux.KillWindow(session, windowIndex)
+	sessionID, err := a.tmux.SessionID(session)
 	if err != nil {
-		var exitErr *exec.ExitError
-		if !errors.As(err, &exitErr) {
-			return true, fmt.Errorf("kill window: %w", err)
-		}
-
-		return false, nil
+		return fmt.Errorf("lookup session: %w", err)
+	}
+	if sessionID == "" {
+		return a.deleteSnapshotWindow(session, windowIndex)
+	}
+	err = a.tmux.KillWindow(session, windowIndex)
+	if err != nil {
+		return fmt.Errorf("kill window: %w", err)
+	}
+	after, err := a.tmux.SessionID(session)
+	if err != nil {
+		return fmt.Errorf("lookup after kill: %w", err)
+	}
+	if after == "" {
+		return a.Forget(session)
+	}
+	if after != sessionID {
+		return errSessionChanged
 	}
 
-	if !a.tmux.SessionExists(session) {
-		err := a.store.DeleteSession(session)
-		if err != nil {
-			return true, fmt.Errorf("delete session: %w", err)
-		}
-
-		return true, nil
-	}
-
-	return true, a.SaveSession(session)
+	return a.SaveSession(session)
 }
 
 func (a *App) deleteSnapshotWindow(session string, windowIndex int) error {
@@ -95,7 +89,7 @@ func (a *App) Forget(session string) error {
 		return errSessionNameEmpty
 	}
 
-	err := a.store.DeleteSession(strings.TrimSpace(session))
+	err := a.store.DeleteSession(session)
 	if err != nil {
 		return fmt.Errorf("delete session storage: %w", err)
 	}
@@ -104,8 +98,12 @@ func (a *App) Forget(session string) error {
 }
 
 func (a *App) DeleteSession(session string) error {
-	if a.tmux.SessionExists(session) {
-		err := a.tmux.KillSession(session)
+	sessionID, lookupErr := a.tmux.SessionID(session)
+	if lookupErr != nil && (sessionID == "" || !errors.Is(lookupErr, tmux.ErrIncompleteRestore)) {
+		return fmt.Errorf("lookup session: %w", lookupErr)
+	}
+	if sessionID != "" {
+		err := a.tmux.KillSessionID(sessionID)
 		if err != nil {
 			return fmt.Errorf("kill session: %w", err)
 		}
@@ -124,7 +122,11 @@ func (a *App) RenameWindow(session string, windowIndex int, name string) error {
 		return errWindowNameEmpty
 	}
 
-	if a.tmux.SessionExists(session) {
+	sessionID, lookupErr := a.tmux.SessionID(session)
+	if lookupErr != nil {
+		return fmt.Errorf("lookup session: %w", lookupErr)
+	}
+	if sessionID != "" {
 		err := a.tmux.RenameWindow(session, windowIndex, name)
 		if err != nil {
 			return fmt.Errorf("rename window: %w", err)
@@ -178,20 +180,10 @@ func (a *App) RenameSession(session, name string) error {
 		return nil
 	}
 
-	srcPath, err := a.store.SessionPath(session)
-	if err != nil {
-		return fmt.Errorf("get source session path: %w", err)
+	same, err := a.sameSnapshotPath(session, name)
+	if err != nil || same {
+		return err
 	}
-
-	dstPath, err := a.store.SessionPath(name)
-	if err != nil {
-		return fmt.Errorf("get dest session path: %w", err)
-	}
-
-	if srcPath == dstPath {
-		return nil
-	}
-
 	exists, err := a.store.SessionExists(name)
 	if err != nil {
 		return fmt.Errorf("check session exists: %w", err)
@@ -206,9 +198,17 @@ func (a *App) RenameSession(session, name string) error {
 		return fmt.Errorf("load session: %w", err)
 	}
 
+	err = a.store.CheckRestoreCheckpoint(snap)
+	if err != nil {
+		return fmt.Errorf("rename would discard recovery state: %w", err)
+	}
 	snap.SessionName = name
 
-	if a.tmux.SessionExists(session) {
+	sessionID, lookupErr := a.tmux.SessionID(session)
+	if lookupErr != nil {
+		return fmt.Errorf("lookup session: %w", lookupErr)
+	}
+	if sessionID != "" {
 		err := a.tmux.RenameSession(session, name)
 		if err != nil {
 			return fmt.Errorf("rename tmux session: %w", err)
@@ -267,7 +267,11 @@ func (a *App) NewWindow(session, name string) error {
 		return errSessionNameEmpty
 	}
 
-	if a.tmux.SessionExists(session) {
+	sessionID, lookupErr := a.tmux.SessionID(session)
+	if lookupErr != nil {
+		return fmt.Errorf("lookup session: %w", lookupErr)
+	}
+	if sessionID != "" {
 		err := a.tmux.NewWindow(session, name)
 		if err != nil {
 			return fmt.Errorf("create new window: %w", err)
@@ -281,6 +285,10 @@ func (a *App) NewWindow(session, name string) error {
 		return nil
 	}
 
+	return a.newSavedWindow(session, name)
+}
+
+func (a *App) newSavedWindow(session, name string) error {
 	snap, err := a.store.LoadSession(session)
 	if err != nil {
 		return fmt.Errorf("load session: %w", err)
@@ -338,7 +346,11 @@ func (a *App) Wakeup(session string) error {
 	if strings.TrimSpace(session) == "" {
 		return errSessionNameEmpty
 	}
-	if a.tmux.SessionExists(session) {
+	sessionID, lookupErr := a.tmux.SessionID(session)
+	if lookupErr != nil {
+		return fmt.Errorf("lookup session: %w", lookupErr)
+	}
+	if sessionID != "" {
 		return fmt.Errorf("session %q %w", session, errAlreadyAwake)
 	}
 
@@ -349,17 +361,42 @@ func (a *App) Sleep(session string) error {
 	if strings.TrimSpace(session) == "" {
 		return errSessionNameEmpty
 	}
-	if !a.tmux.SessionExists(session) {
+	sessionID, err := a.tmux.SessionID(session)
+	if err != nil {
+		return fmt.Errorf("lookup session: %w", err)
+	}
+	if sessionID == "" {
 		return fmt.Errorf("session %q %w", session, errNotRunning)
 	}
-	err := a.SaveSession(session)
+	err = a.SaveSession(session)
 	if err != nil {
 		return err
 	}
-	err = a.tmux.KillSession(session)
+	after, err := a.tmux.SessionID(session)
+	if err != nil {
+		return fmt.Errorf("verify session: %w", err)
+	}
+	if sessionID != after {
+		return errSessionChanged
+	}
+	err = a.tmux.KillSessionID(sessionID)
 	if err != nil {
 		return fmt.Errorf("kill session: %w", err)
 	}
 
 	return nil
+}
+
+func (a *App) sameSnapshotPath(session, name string) (bool, error) {
+	srcPath, err := a.store.SessionPath(session)
+	if err != nil {
+		return false, fmt.Errorf("get source session path: %w", err)
+	}
+
+	dstPath, err := a.store.SessionPath(name)
+	if err != nil {
+		return false, fmt.Errorf("get dest session path: %w", err)
+	}
+
+	return srcPath == dstPath, nil
 }

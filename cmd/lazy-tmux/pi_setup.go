@@ -1,6 +1,8 @@
 package main
 
 import (
+	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"slices"
@@ -8,6 +10,16 @@ import (
 	"github.com/alchemmist/lazy-tmux/internal/config"
 	"github.com/alchemmist/lazy-tmux/internal/integration/setup"
 )
+
+var errUnexpectedArgument = errors.New("unexpected argument")
+
+func prepareValidated(flags *flag.FlagSet, stderr io.Writer) error {
+	if flags.NArg() != 0 {
+		return fmt.Errorf("%w: %s", errUnexpectedArgument, flags.Arg(0))
+	}
+
+	return preparePi(flags.Name(), nil, stderr)
+}
 
 // Bootstrap precedes restored Pi launches. No changes on help, diagnostic, hook,
 // or version commands. Existing clients are never reloaded or restarted here.

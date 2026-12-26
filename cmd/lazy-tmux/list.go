@@ -8,28 +8,31 @@ import (
 	"time"
 
 	"github.com/alchemmist/lazy-tmux/internal/app"
+	"github.com/alchemmist/lazy-tmux/internal/snapshot"
+	"github.com/alchemmist/lazy-tmux/internal/store"
 )
+
+var errRebuildRequired = errors.New("--apply requires --rebuild-index")
 
 func runList(args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet(cmdList, flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 
+	rebuild := flags.Bool("rebuild-index", false, "preview recovered index")
+	apply := flags.Bool("apply", false, "publish recovered index")
 	dataDir := flags.String("data-dir", "", "snapshot directory")
 	tmuxBin := flags.String("tmux-bin", "", "tmux binary")
 
 	err := flags.Parse(args)
 	if err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			listHelp(stdout)
+		return flagErrorExit(err, stdout, stderr, listHelp)
+	}
 
-			return 0
-		}
-
-		writeErr(stderr, fmt.Errorf("parse flags: %w", err))
+	if flags.NArg() != 0 {
+		writeErr(stderr, errUnexpectedArguments)
 
 		return 1
 	}
-
 	cfg, ok := loadConfig(stderr)
 	if !ok {
 		return 1
@@ -43,9 +46,16 @@ func runList(args []string, stdout, stderr io.Writer) int {
 		cfg.TmuxBin = *tmuxBin
 	}
 
-	a := app.New(cfg)
+	if *apply && !*rebuild {
+		writeErr(stderr, errRebuildRequired)
 
-	recs, err := a.ListRecords()
+		return 1
+	}
+	list := app.New(cfg).ListRecords
+	if *rebuild {
+		list = func() ([]snapshot.Record, error) { return store.New(cfg.DataDir).RebuildIndex(*apply) }
+	}
+	recs, err := list()
 	if err != nil {
 		writeErr(stderr, fmt.Errorf("list records: %w", err))
 
@@ -72,6 +82,8 @@ func listHelp(w io.Writer) {
 List saved sessions
 
 Flags:
+  -rebuild-index preview index reconstructed from snapshots
+  -apply         back up and publish the reconstructed index
   -data-dir     snapshot directory
   -tmux-bin     tmux binary
 `)

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -28,15 +27,7 @@ func runRestore(args []string, stdout, stderr io.Writer) int {
 
 	err := flags.Parse(args)
 	if err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			restoreHelp(stdout)
-
-			return 0
-		}
-
-		writeErr(stderr, fmt.Errorf("parse flags: %w", err))
-
-		return 1
+		return flagErrorExit(err, stdout, stderr, restoreHelp)
 	}
 
 	if strings.TrimSpace(*session) == "" {
@@ -56,13 +47,19 @@ func runRestore(args []string, stdout, stderr io.Writer) int {
 		cfg.RestoreTimeout = *restoreTimeout
 	}
 
+	err = prepareValidated(flags, stderr)
+	if err != nil {
+		writeErr(stderr, err)
+
+		return 1
+	}
 	tmuxApp := app.New(cfg)
 
 	restore := tmuxApp.Restore
 	if *lastGood {
 		restore = tmuxApp.RestoreLastGood
 	}
-	err = restore(strings.TrimSpace(*session), *switchClient)
+	err = restore(*session, *switchClient)
 	if err != nil {
 		writeErr(stderr, fmt.Errorf("restore session: %w", err))
 

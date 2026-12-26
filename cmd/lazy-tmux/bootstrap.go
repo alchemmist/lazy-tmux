@@ -53,6 +53,12 @@ func runBootstrap(args []string, stdout, stderr io.Writer) int {
 		cfg.RestoreTimeout = *restoreTimeout
 	}
 
+	err = prepareValidated(flags, stderr)
+	if err != nil {
+		writeErr(stderr, err)
+
+		return 1
+	}
 	a := app.New(cfg)
 
 	err = a.Bootstrap(*session)
