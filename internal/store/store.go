@@ -1,11 +1,14 @@
 package store
 
 import (
+	"crypto/rand"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -85,16 +88,17 @@ func (s *Store) SaveSessionChecked(
 	}
 	defer unlock()
 
-	if check != nil {
-		previous, loadErr := s.loadSessionUnlocked(sessionSnapshot.SessionName, false)
-		if loadErr != nil && !errors.Is(loadErr, os.ErrNotExist) {
-			return loadErr
-		}
-		if loadErr == nil {
-			checkErr := check(previous)
-			if checkErr != nil {
-				return checkErr
-			}
+	previous, loadErr := s.loadSessionUnlocked(sessionSnapshot.SessionName, false)
+	if loadErr != nil && !errors.Is(loadErr, os.ErrNotExist) {
+		return loadErr
+	}
+	if loadErr == nil && previous.CapturedAt.After(sessionSnapshot.CapturedAt) {
+		return ErrOutdatedCapture
+	}
+	if loadErr == nil && check != nil {
+		checkErr := check(previous)
+		if checkErr != nil {
+			return checkErr
 		}
 	}
 
@@ -102,8 +106,7 @@ func (s *Store) SaveSessionChecked(
 }
 
 func (s *Store) DeleteSession(name string) error {
-	name = strings.TrimSpace(name)
-	if name == "" {
+	if strings.TrimSpace(name) == "" {
 		return errEmptySessionName
 	}
 
@@ -114,17 +117,16 @@ func (s *Store) DeleteSession(name string) error {
 	defer unlock()
 
 	path := s.sessionPath(name)
-
+	_, loadErr := s.loadSessionUnlocked(name, false)
+	if loadErr != nil && !errors.Is(loadErr, os.ErrNotExist) {
+		return loadErr
+	}
 	err = os.Remove(path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("remove session file: %w", err)
 	}
 
-	safeName, err := safeScrollbackSessionName(name)
-	if err != nil {
-		return err
-	}
-
+	safeName := strings.TrimSuffix(filepath.Base(path), ".json")
 	scrollRoot := filepath.Clean(filepath.Join(s.baseDir, scrollbackDir))
 	sessionDir := filepath.Clean(filepath.Join(scrollRoot, safeName))
 
@@ -163,8 +165,7 @@ func (s *Store) LoadSessionMetadata(name string) (snapshot.SessionSnapshot, erro
 }
 
 func (s *Store) SessionPath(name string) (string, error) {
-	name = strings.TrimSpace(name)
-	if name == "" {
+	if strings.TrimSpace(name) == "" {
 		return "", errEmptySessionName
 	}
 
@@ -172,26 +173,16 @@ func (s *Store) SessionPath(name string) (string, error) {
 }
 
 func (s *Store) SessionExists(name string) (bool, error) {
-	name = strings.TrimSpace(name)
-	if name == "" {
+	if strings.TrimSpace(name) == "" {
 		return false, errEmptySessionName
 	}
 
-	unlock := s.lockSession(name)
-	defer unlock()
-
-	path := s.sessionPath(name)
-
-	_, err := os.Stat(path)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return false, nil
-		}
-
-		return false, fmt.Errorf("stat session file: %w", err)
+	_, err := s.LoadSessionMetadata(name)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
 	}
 
-	return true, nil
+	return err == nil, err
 }
 
 func (s *Store) ListRecords() ([]snapshot.Record, error) {
@@ -204,6 +195,10 @@ func (s *Store) ListRecords() ([]snapshot.Record, error) {
 		return nil, err
 	}
 
+	return sortedRecords(idx), nil
+}
+
+func sortedRecords(idx snapshot.Index) []snapshot.Record {
 	records := make([]snapshot.Record, 0, len(idx.Sessions))
 	for _, r := range idx.Sessions {
 		records = append(records, r)
@@ -217,7 +212,7 @@ func (s *Store) ListRecords() ([]snapshot.Record, error) {
 		return records[i].CapturedAt.After(records[j].CapturedAt)
 	})
 
-	return records, nil
+	return records
 }
 
 func (s *Store) LatestRecord() (snapshot.Record, error) {
@@ -234,20 +229,16 @@ func (s *Store) LatestRecord() (snapshot.Record, error) {
 }
 
 func (s *Store) ScrollbackExists(name string) (bool, error) {
-	name = strings.TrimSpace(name)
-	if name == "" {
+	if strings.TrimSpace(name) == "" {
 		return false, errEmptySessionName
 	}
 
-	safeName, err := safeScrollbackSessionName(name)
-	if err != nil {
-		return false, err
-	}
+	safeName := strings.TrimSuffix(filepath.Base(s.sessionPath(name)), ".json")
 
 	scrollRoot := filepath.Clean(filepath.Join(s.baseDir, scrollbackDir))
 	sessionDir := filepath.Clean(filepath.Join(scrollRoot, safeName))
 
-	_, err = os.Stat(sessionDir)
+	_, err := os.Stat(sessionDir)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return false, nil
@@ -260,8 +251,7 @@ func (s *Store) ScrollbackExists(name string) (bool, error) {
 }
 
 func (s *Store) IndexEntryExists(name string) (bool, error) {
-	name = strings.TrimSpace(name)
-	if name == "" {
+	if strings.TrimSpace(name) == "" {
 		return false, errEmptySessionName
 	}
 
@@ -276,8 +266,7 @@ func (s *Store) IndexEntryExists(name string) (bool, error) {
 }
 
 func (s *Store) MarkSessionAccessed(name string, accessTime time.Time) error {
-	name = strings.TrimSpace(name)
-	if name == "" {
+	if strings.TrimSpace(name) == "" {
 		return errEmptySessionName
 	}
 
@@ -333,6 +322,10 @@ func (s *Store) lockSessionMutation(name string) (func(), error) {
 		unlockLocal()
 
 		return nil, fmt.Errorf("create session lock dir: %w", err)
+	}
+	// Legacy aliases must also serialize against each other during upgrades.
+	if len(safeName) > maxReadableName {
+		safeName = sanitizeName(name)
 	}
 	lockPath := filepath.Join(lockDir, safeName+".lock")
 	file, err := os.OpenFile( // #nosec G304 -- sanitized lock name under configured data directory
@@ -421,6 +414,14 @@ func (s *Store) loadSessionUnlocked(name string, hydrate bool) (snapshot.Session
 		return out, fmt.Errorf("unmarshal session: %w", err)
 	}
 
+	if out.SessionName != name {
+		return out, fmt.Errorf(
+			"%w: requested %q, found %q",
+			ErrOwnerMismatch,
+			name,
+			out.SessionName,
+		)
+	}
 	if hydrate {
 		err = s.hydrateScrollback(&out)
 		if err != nil {
@@ -438,19 +439,7 @@ func (s *Store) updateIndex(sessionSnapshot snapshot.SessionSnapshot, path strin
 			return err
 		}
 
-		panes := 0
-		for _, w := range sessionSnapshot.Windows {
-			panes += len(w.Panes)
-		}
-
-		idx.Sessions[sessionSnapshot.SessionName] = snapshot.Record{
-			SessionName:  sessionSnapshot.SessionName,
-			File:         path,
-			CapturedAt:   sessionSnapshot.CapturedAt.UTC(),
-			LastAccessed: idx.Sessions[sessionSnapshot.SessionName].LastAccessed,
-			Windows:      len(sessionSnapshot.Windows),
-			Panes:        panes,
-		}
+		addRecord(&idx, sessionSnapshot, path)
 		idx.Updated = time.Now().UTC()
 
 		return writeJSONAtomic(s.indexPath(), idx)
@@ -510,10 +499,56 @@ func (s *Store) indexPath() string {
 }
 
 func (s *Store) sessionPath(name string) string {
-	return filepath.Join(s.baseDir, sessionsDirName, sanitizeName(name)+".json")
+	return s.ownedPath(sessionsDirName, name)
 }
 
+var (
+	ErrOwnerMismatch   = errors.New("snapshot filename belongs to another session")
+	ErrOutdatedCapture = errors.New("refusing to overwrite a newer capture")
+)
+
+// Keep simple lowercase names readable. Reserve the hashed namespace and
+// encode names that may alias another filename on case-insensitive volumes.
+const maxReadableName = 160
+
 func sanitizeName(name string) string {
+	if name != "" && len(name) <= maxReadableName &&
+		strings.Trim(name, "abcdefghijklmnopqrstuvwxyz0123456789_-") == "" {
+		return name
+	}
+
+	return fmt.Sprintf("~%x", sha256.Sum256([]byte(name)))
+}
+
+// Reuse a legacy file only when it explicitly identifies this owner. Never
+// adopt a neighbouring snapshot based on its lossy filename alone.
+func (s *Store) ownedPath(dir, name string) string {
+	key := sanitizeName(name)
+	path := filepath.Join(s.baseDir, dir, key+".json")
+	old := legacyName(name)
+	if old == key {
+		return path
+	}
+	_, err := os.Stat(path)
+	if !errors.Is(err, os.ErrNotExist) {
+		return path
+	}
+	legacy := filepath.Join(s.baseDir, dir, old+".json")
+	data, err := os.ReadFile(legacy) // #nosec G304 -- legacyName replaces separators.
+	if err == nil {
+		var owner struct {
+			Session string `json:"session"`
+			Name    string `json:"session_name"`
+		}
+		if json.Unmarshal(data, &owner) == nil && (owner.Name == name || owner.Session == name) {
+			return legacy
+		}
+	}
+
+	return path
+}
+
+func legacyName(name string) string {
 	replacer := strings.NewReplacer("/", "_", "\\", "_", " ", "_", ":", "_")
 
 	out := replacer.Replace(strings.TrimSpace(name))
@@ -535,11 +570,11 @@ type scrollbackEntry struct {
 func (s *Store) planScrollbackUnlocked(
 	sessionSnapshot *snapshot.SessionSnapshot,
 ) (string, []scrollbackEntry, error) {
-	safeName, err := safeScrollbackSessionName(sessionSnapshot.SessionName)
-	if err != nil {
-		return "", nil, err
-	}
-
+	safeName := strings.TrimSuffix(
+		filepath.Base(s.sessionPath(sessionSnapshot.SessionName)),
+		".json",
+	)
+	generation := "gen-" + rand.Text()
 	entries := make([]scrollbackEntry, 0)
 
 	for windowIndex := range sessionSnapshot.Windows {
@@ -561,7 +596,7 @@ func (s *Store) planScrollbackUnlocked(
 				sessionSnapshot.Windows[windowIndex].Index,
 				pane.Index,
 			)
-			ref := filepath.Join(scrollbackDir, safeName, fileName)
+			ref := filepath.Join(scrollbackDir, safeName, generation, fileName)
 			pane.Scrollback.Ref = ref
 			pane.Scrollback.Bytes = len(content)
 			pane.Scrollback.Lines = countLines(content)
@@ -580,86 +615,57 @@ func (s *Store) planScrollbackUnlocked(
 	return safeName, entries, nil
 }
 
-func (s *Store) persistScrollbackUnlocked(
-	sessionName, safeName string,
-	entries []scrollbackEntry,
-) error {
-	scrollRoot := filepath.Clean(filepath.Join(s.baseDir, scrollbackDir))
-	sessionDir := filepath.Clean(filepath.Join(scrollRoot, safeName))
-
-	err := ensureUnderDir(scrollRoot, sessionDir, sessionName)
-	if err != nil {
-		return err
-	}
-
-	stageDir := sessionDir + ".tmp"
-	_ = os.RemoveAll(stageDir)
-
-	defer func() { _ = os.RemoveAll(stageDir) }()
-
+// History is immutable until the JSON rename commits the new references.
+func (s *Store) writeHistory(entries []scrollbackEntry) (string, error) {
 	if len(entries) == 0 {
-		_ = os.RemoveAll(sessionDir)
-		_ = os.RemoveAll(stageDir)
-
-		return nil
+		return "", nil
 	}
-
-	err = os.MkdirAll(stageDir, scrollbackDirPerm)
+	dir := filepath.Join(s.baseDir, filepath.Dir(entries[0].Ref))
+	err := os.MkdirAll(filepath.Dir(dir), scrollbackDirPerm)
 	if err != nil {
-		return fmt.Errorf("create stage dir: %w", err)
+		return "", fmt.Errorf("create history root: %w", err)
 	}
-
-	for _, ent := range entries {
-		path := filepath.Join(stageDir, ent.FileName)
-
-		err := os.WriteFile(path, []byte(ent.Content), scrollbackFilePerm)
+	info, statErr := os.Lstat(filepath.Dir(dir))
+	if statErr != nil || !info.IsDir() {
+		return "", errInvalidScrollbackSession
+	}
+	err = os.Mkdir(dir, scrollbackDirPerm)
+	if err != nil {
+		return "", fmt.Errorf("create history generation: %w", err)
+	}
+	for _, entry := range entries {
+		err := os.WriteFile(
+			filepath.Join(dir, entry.FileName),
+			[]byte(entry.Content),
+			scrollbackFilePerm,
+		)
 		if err != nil {
-			return fmt.Errorf("write scrollback file: %w", err)
+			_ = os.RemoveAll(dir)
+
+			return "", fmt.Errorf("write history: %w", err)
 		}
 	}
 
-	err = promoteScrollbackStage(sessionDir, stageDir)
-	if err != nil {
-		return err
-	}
-
-	return nil
+	return dir, nil
 }
 
-func promoteScrollbackStage(sessionDir, stageDir string) error {
-	backupDir := sessionDir + ".bak"
-	_ = os.RemoveAll(backupDir)
+func (s *Store) retireHistory(key, current string) {
+	dir := filepath.Join(s.baseDir, scrollbackDir, key)
+	if current == "" {
+		_ = os.RemoveAll(dir)
 
-	hadSessionDir := false
-
-	_, err := os.Stat(sessionDir)
-	if err == nil {
-		hadSessionDir = true
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("stat session dir: %w", err)
+		return
 	}
-
-	if hadSessionDir {
-		err := os.Rename(sessionDir, backupDir)
-		if err != nil {
-			return fmt.Errorf("backup session dir: %w", err)
-		}
-	}
-
-	err = os.Rename(stageDir, sessionDir)
+	entries, err := os.ReadDir(dir)
 	if err != nil {
-		if hadSessionDir {
-			_ = os.Rename(backupDir, sessionDir)
+		return
+	}
+	for _, entry := range entries {
+		if entry.Name() != filepath.Base(current) &&
+			(strings.HasPrefix(entry.Name(), "gen-") || strings.HasSuffix(entry.Name(), ".log")) {
+			_ = os.RemoveAll(filepath.Join(dir, entry.Name()))
 		}
-
-		return fmt.Errorf("promote stage dir: %w", err)
 	}
-
-	if hadSessionDir {
-		_ = os.RemoveAll(backupDir)
-	}
-
-	return nil
 }
 
 func (s *Store) hydrateScrollback(sessionSnapshot *snapshot.SessionSnapshot) error {
@@ -758,7 +764,7 @@ func safeScrollbackPath(baseRoot, baseDir, ref string) (string, error) {
 }
 
 func safeScrollbackSessionName(sessionName string) (string, error) {
-	name := sanitizeName(sessionName)
+	name := legacyName(sessionName)
 	if name == "" || name == "." || name == ".." {
 		return "", fmt.Errorf("%w: %q", errInvalidScrollbackSession, sessionName)
 	}
@@ -843,6 +849,18 @@ func writeJSONTemp(path string, v any, perm os.FileMode) (string, error) {
 
 func (s *Store) saveSessionUnlocked(sessionSnapshot snapshot.SessionSnapshot) error {
 	sessionSnapshot.Version = snapshot.FormatVersion
+	// Planning clears inline content; never mutate the caller's snapshot.
+	sessionSnapshot.Windows = slices.Clone(sessionSnapshot.Windows)
+	for i := range sessionSnapshot.Windows {
+		w := &sessionSnapshot.Windows[i]
+		w.Panes = slices.Clone(w.Panes)
+		for j := range w.Panes {
+			if ref := w.Panes[j].Scrollback; ref != nil {
+				copyRef := *ref
+				w.Panes[j].Scrollback = &copyRef
+			}
+		}
+	}
 	err := s.ensureLayout()
 	if err != nil {
 		return err
@@ -866,19 +884,17 @@ func (s *Store) saveSessionUnlocked(sessionSnapshot snapshot.SessionSnapshot) er
 
 	defer func() { _ = os.Remove(jsonTmp) }()
 
-	err = s.persistScrollbackUnlocked(
-		sessionSnapshot.SessionName,
-		safeName,
-		entries,
-	)
+	history, err := s.writeHistory(entries)
 	if err != nil {
 		return err
 	}
-
 	err = os.Rename(jsonTmp, path)
 	if err != nil {
+		if history != "" {
+			_ = os.RemoveAll(history)
+		}
 		return fmt.Errorf("rename tmp file: %w", err)
 	}
-
+	s.retireHistory(safeName, history)
 	return s.updateIndex(sessionSnapshot, path)
 }
