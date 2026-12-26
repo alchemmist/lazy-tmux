@@ -37,6 +37,10 @@ func TestSleepLiteralName(t *testing.T) {
 	a, _ := newTestApp(t)
 	testutil.Tmux(t, "new-session", "-d", "-s", "abc", "-n", "normal")
 	testutil.Tmux(t, "new-session", "-d", "-s", "=abc", "-n", "literal")
+	testutil.Tmux(t, "new-session", "-d", "-s", "a|b")
+	if id, err := a.tmux.SessionID("a|b"); err != nil || id == "" {
+		t.Fatal(id, err)
+	}
 	before, err := a.tmux.SessionID("abc")
 	if err != nil {
 		t.Fatal(err)
@@ -131,7 +135,7 @@ func TestScrollbackAndKillFailuresPreserveSnapshot(t *testing.T) {
 	cfg := config.Default()
 	cfg.DataDir = t.TempDir()
 	cfg.Scrollback.Enabled = true
-	testutil.Tmux(t, "new-session", "-ds", "history", "/bin/sh")
+	testutil.Tmux(t, "new-session", "-ds", "history")
 	testutil.Tmux(t, "send-keys", "-t", "history", "echo sentinel", "Enter")
 	a := New(cfg)
 	if err := a.SaveSession("history"); err != nil {

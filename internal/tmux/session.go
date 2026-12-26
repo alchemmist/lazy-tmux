@@ -17,10 +17,12 @@ var ErrIncompleteRestore = errors.New(
 // SessionID compares literal names instead of parsing tmux target syntax.
 // Only a successful lookup with no match (or no server) means absence.
 func (client *Client) SessionID(name string) (string, error) {
+	// tmux 3.5a replaces tabs in session listings with underscores. Split only
+	// the first two printable separators so names may contain the separator.
 	out, err := client.Output(
 		"list-sessions",
 		"-F",
-		"#{session_id}\t#{"+restoreMarker+"}\t#{session_name}",
+		"#{session_id}"+fieldSep+"#{"+restoreMarker+"}"+fieldSep+"#{session_name}",
 	)
 	if err != nil {
 		if isNoServerError(err) {
@@ -33,8 +35,8 @@ func (client *Client) SessionID(name string) (string, error) {
 		return "", nil
 	}
 	for line := range strings.SplitSeq(strings.TrimSuffix(out, "\n"), "\n") {
-		sessionID, rest, ok := strings.Cut(line, "\t")
-		marker, session, valid := strings.Cut(rest, "\t")
+		sessionID, rest, ok := strings.Cut(line, fieldSep)
+		marker, session, valid := strings.Cut(rest, fieldSep)
 		if !ok || !valid || !strings.HasPrefix(sessionID, "$") {
 			return "", fmt.Errorf("%w: %q", errInvalidListing, line)
 		}
