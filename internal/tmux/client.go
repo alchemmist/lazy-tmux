@@ -58,11 +58,16 @@ type commandRunner interface {
 	runCommand(args ...string) commandResult
 }
 
+const probeTimeout = 30 * time.Second
+
 type execRunner struct{}
 
 func (execRunner) runCommand(args ...string) commandResult {
-	// #nosec G204 -- argv[0] is the tmux binary, user-configured on purpose (--tmux-bin)
-	cmd := exec.CommandContext(context.Background(), args[0], args[1:]...)
+	ctx, cancel := context.WithTimeout(context.Background(), probeTimeout)
+	defer cancel()
+	// #nosec G204 -- argv[0] is the configured tmux binary.
+	cmd := exec.CommandContext(ctx, args[0], args[1:]...)
+	cmd.WaitDelay = time.Second
 
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -153,11 +158,6 @@ func (client *Client) SetRestoreResolver(resolver RestoreCommandResolver) {
 }
 
 func sessionTarget(name string) string {
-	name = strings.TrimSpace(name)
-	if strings.HasPrefix(name, "=") {
-		return name
-	}
-
 	return "=" + name
 }
 
@@ -214,7 +214,10 @@ func (client *Client) ListSessions() ([]string, error) {
 		return nil, err
 	}
 
-	lines := splitLines(out)
+	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+	if out == "" {
+		return nil, nil
+	}
 	sort.Strings(lines)
 
 	return lines, nil
@@ -278,7 +281,7 @@ func (client *Client) CurrentSession() (string, error) {
 		return "", err
 	}
 
-	return strings.TrimSpace(out), nil
+	return strings.TrimSuffix(out, "\n"), nil
 }
 
 func (client *Client) SocketPath() string {
@@ -459,6 +462,15 @@ func (client *Client) StreamWindows(ctx context.Context, emit func(string, snaps
 	return errors.Join(scanner.Err(), stdout.Close(), cmd.Wait())
 }
 
+// NewBatchCapture shares an immutable process table only for this save pass.
+func (client *Client) NewBatchCapture() func(string) (snapshot.SessionSnapshot, error) {
+	processes := sync.OnceValues(loadProcessSnapshot)
+
+	return func(name string) (snapshot.SessionSnapshot, error) {
+		return client.captureSession(name, true, processes)
+	}
+}
+
 // NewSessionInspector shares one lazy process listing across a picker reload.
 func (client *Client) NewSessionInspector() func(string) (snapshot.SessionSnapshot, error) {
 	processes := sync.OnceValues(loadProcessSnapshot)
@@ -544,8 +556,10 @@ func parseCapturedPanes(output string, processes processSnapshot) []snapshot.Win
 }
 
 func loadProcessSnapshot() (processSnapshot, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), probeTimeout)
+	defer cancel()
 	cmd := exec.CommandContext( // #nosec G204 -- fixed ps binary and format flags
-		context.Background(),
+		ctx,
 		"ps",
 		"-ax",
 		"-o",
@@ -640,7 +654,11 @@ func (client *Client) RestoreSession(
 		return errEmptySessionName
 	}
 
-	if client.SessionExists(sessionSnapshot.SessionName) {
+	sessionID, err := client.SessionID(sessionSnapshot.SessionName)
+	if err != nil {
+		return err
+	}
+	if sessionID != "" {
 		return ErrSessionExists
 	}
 
@@ -656,6 +674,10 @@ func (client *Client) RestoreSession(
 	// Prefer the real conversation if Pi flushed it after that snapshot.
 	for i := range windows {
 		windows[i].Panes = slices.Clone(windows[i].Panes)
+		slices.SortFunc(
+			windows[i].Panes,
+			func(left, right snapshot.Pane) int { return left.Index - right.Index },
+		)
 		for j := range windows[i].Panes {
 			pane := &windows[i].Panes[j]
 			err := resolveUnflushedPi(pane)
@@ -664,7 +686,7 @@ func (client *Client) RestoreSession(
 			}
 		}
 	}
-	err := client.restoreFirstWindow(sessionSnapshot.SessionName, windows[0])
+	err = client.restoreFirstWindow(sessionSnapshot.SessionName, windows[0])
 	if err != nil {
 		return err
 	}
@@ -681,16 +703,29 @@ func (client *Client) RestoreSession(
 		}
 	}
 
-	err = restoreCanceled(ctx)
-	if err != nil {
-		return err
+	for _, window := range windows {
+		err = restoreCanceled(ctx)
+		if err != nil {
+			return err
+		}
+		client.restoreWindowScrollback(sessionSnapshot.SessionName, window, window.Index)
+		err = client.restoreWindowCommands(sessionSnapshot.SessionName, window, window.Index)
+		if err != nil {
+			return err
+		}
 	}
-
 	client.selectRestoredFocus(sessionSnapshot, windows)
 
 	client.waitForRestoredCommands(ctx, sessionSnapshot.SessionName, windows, started)
+	_, err = client.Output(
+		"set-option",
+		"-u",
+		"-t",
+		sessionWindowBaseTarget(sessionSnapshot.SessionName),
+		restoreMarker,
+	)
 
-	return nil
+	return err
 }
 
 func restoreCanceled(ctx context.Context) error {
@@ -811,15 +846,20 @@ func (client *Client) captureSession(
 	acknowledge bool,
 	getProcesses func() (processSnapshot, error),
 ) (snapshot.SessionSnapshot, error) {
-	if !client.SessionExists(name) {
+	sessionID, err := client.SessionID(name)
+	if err != nil {
+		return snapshot.SessionSnapshot{}, err
+	}
+	if sessionID == "" {
 		return snapshot.SessionSnapshot{}, ErrSessionNotFound
 	}
+	capturedAt := nowUTC()
 
 	paneOutput, err := client.Output(
 		"list-panes",
 		"-s",
 		"-t",
-		sessionWindowBaseTarget(name),
+		sessionID+":",
 		"-F",
 		"#{window_index}"+fieldSep+
 			"#{window_layout}"+fieldSep+
@@ -853,6 +893,9 @@ func (client *Client) captureSession(
 	}
 
 	windows := parseCapturedPanes(paneOutput, processes)
+	if len(windows) == 0 {
+		return snapshot.SessionSnapshot{}, errSnapshotHasNoWindows
+	}
 	if acknowledge {
 		client.acknowledgeRestoredPanes(paneOutput, windows)
 	}
@@ -862,7 +905,7 @@ func (client *Client) captureSession(
 	return snapshot.SessionSnapshot{
 		Version:     snapshot.FormatVersion,
 		SessionName: name,
-		CapturedAt:  nowUTC(),
+		CapturedAt:  capturedAt,
 		CurrentWin:  currentWin,
 		CurrentPane: currentPane,
 		Windows:     windows,
@@ -903,10 +946,16 @@ func (client *Client) selectRestoredFocus(
 }
 
 func (client *Client) restoreFirstWindow(sessionName string, first snapshot.Window) error {
-	err := client.runWithShellFallback(
+	args := append(
 		newSessionArgs(sessionName, first),
-		"",
+		";",
+		"set-option",
+		"-t",
+		sessionWindowBaseTarget(sessionName),
+		restoreMarker,
+		"1",
 	)
+	_, err := client.Output(args...)
 	if err != nil {
 		return err
 	}
@@ -940,20 +989,16 @@ func (client *Client) populateWindow(
 		return err
 	}
 
-	client.restoreWindowScrollback(sessionName, window, windowIndex)
-
-	err = client.restoreWindowCommands(sessionName, window, windowIndex)
-	if err != nil {
-		return err
-	}
-
 	if window.Layout != "" {
-		_, _ = client.Output(
+		_, err = client.Output(
 			"select-layout",
 			"-t",
 			sessionWindowTarget(sessionName, windowIndex),
 			window.Layout,
 		)
+		if err != nil {
+			return err
+		}
 	}
 
 	return nil
@@ -964,19 +1009,50 @@ func (client *Client) ensurePaneCount(
 	window snapshot.Window,
 	windowIndex int,
 ) error {
-	if len(window.Panes) <= 1 {
+	if len(window.Panes) == 0 {
 		return nil
 	}
-
+	live := client.liveIndexes(
+		"list-panes",
+		sessionWindowTarget(sessionName, windowIndex),
+		"#{pane_index}",
+	)
+	if len(live) != 1 {
+		return errNoWindowsAfterCreate
+	}
+	// Keep saved pane targets valid when the server's pane-base-index changed.
+	if live[0] != window.Panes[0].Index {
+		_, err := client.Output(
+			"set-window-option",
+			"-t",
+			sessionWindowTarget(sessionName, windowIndex),
+			"pane-base-index",
+			strconv.Itoa(window.Panes[0].Index),
+		)
+		if err != nil {
+			return err
+		}
+	}
 	for i := 1; i < len(window.Panes); i++ {
 		pane := window.Panes[i]
-		args := []string{"split-window", "-d", "-t", sessionWindowTarget(sessionName, windowIndex)}
+		// Append after the last pane, not after the active pane. Rebalance
+		// between splits so a dense tiled layout never halves the same cell repeatedly.
+		target := sessionPaneTarget(sessionName, windowIndex, window.Panes[i-1].Index)
+		args := []string{"split-window", "-d", "-t", target}
 
 		if pane.CurrentPath != "" {
 			args = append(args, "-c", pane.CurrentPath)
 		}
 
-		err := client.runWithShellFallback(args, "")
+		args = append(
+			args,
+			";",
+			"select-layout",
+			"-t",
+			sessionWindowTarget(sessionName, windowIndex),
+			"tiled",
+		)
+		_, err := client.Output(args...)
 		if err != nil {
 			return err
 		}
