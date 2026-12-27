@@ -17,7 +17,10 @@ permissions: {}
 jobs:
   publish:
     concurrency:
-      group: quality-graph-publish-${{ github.event.workflow_run.id }}
+      group: >-
+        quality-graph-publish-${{ github.event.workflow_run.pull_requests[0].number ||
+        github.event.workflow_run.head_sha }}
+      queue: max
       cancel-in-progress: false
     name: Publish Quality Graph
     if: >-
@@ -34,7 +37,7 @@ jobs:
       pull-requests: write  # Create and update the dashboard and apply labels on PRs.
     steps:
       - name: Publish trusted Quality Graph state
-        uses: alchemmist/quality-graph@16acf2f73af9e1c89d61e20758efe26c7fd74c1e
+        uses: alchemmist/quality-graph@be876482dcac45c89411cf3ce9ae6d35794c7a8a
         with:
           operation: ${{ github.event.action == 'completed' && 'publish' || 'watch' }}
   command:
@@ -58,7 +61,7 @@ jobs:
     steps:
       - name: Handle trusted Quality Graph command
         id: command
-        uses: alchemmist/quality-graph@16acf2f73af9e1c89d61e20758efe26c7fd74c1e
+        uses: alchemmist/quality-graph@be876482dcac45c89411cf3ce9ae6d35794c7a8a
         with:
           operation: command
   recover:
