@@ -4,7 +4,7 @@
 
 ## Files and ownership
 
-[Configuration](../internal/config/config.go) starts with [`store.DefaultDataDir`](../internal/store/store.go): nonempty `LAZY_TMUX_DATA_DIR`, otherwise `~/.local/share/lazy-tmux` (`.lazy-tmux` if home lookup fails). TOML `data_dir` overrides that default. Commands accepting `-data-dir` can override it again. Check the effective directory before attempting recovery.
+Resolve the [effective data directory](development.md#configuration) before recovery. Paths below are relative to that directory.
 
 | Relative path | Purpose |
 | --- | --- |
@@ -26,7 +26,7 @@ Use `Store.SessionPath`, not a path built from the display name. `sanitizeName` 
 
 - [`validateSnapshotVersion`](../internal/store/agent_repair.go) rejects newer snapshot versions on load and rebuild. Older or absent versions can decode; reads do not rewrite them. The next save writes v2. This check is not an index-version or agent-identity check.
 - There is no automatic Codex-to-Antex conversion on load. The [agent resolver](../internal/integration/agent/session.go) validates typed identities separately and supports a legacy Antex `binding-v1` with valid fields. A guessed ID alone is not proof of ownership.
-- Before replacing JSON, [`backupLegacyAntex`](../internal/store/antex_backup.go) preserves the original once as `<key>.json.pre-binding-v1.bak` if a pane lacks a typed agent and has legacy Antex/Codex/Claude ID metadata or a recognized agent command. This is not a backup of every old version or of the referenced history.
+- Before replacing JSON, [`backupLegacyAntex`](../internal/store/antex_backup.go) preserves the original once as `<key>.json.pre-binding-v1.bak` if a pane lacks a typed agent and has legacy Antex/Codex/Claude ID metadata or a command whose **first token** passes `agent.Kind`. A Node wrapper alone does not qualify. This is not a backup of every old version or of the referenced history.
 
 ## Publication order and failure boundaries
 
@@ -75,6 +75,8 @@ lazy-tmux integrations repair --session NAME --window 3 --pane 2 --agent codex -
 ```
 
 The parser uses `--id`; Pi also requires `--file` with an absolute session path. Inspect the printed pane before adding `--apply`. [`RepairAgent`](../internal/store/agent_repair.go) validates a `manual-v1` identity, updates the pane command/path and clears `restore_cmd`. Apply makes a [one-time backup](../internal/atomicfile/backup.go) named `<key>.json.pre-agent-repair.bak` and republishes without advancing capture time. Repair does not clear a stale checkpoint.
+
+**Pi limitation:** `RepairAgent` leaves `pi.*` metadata untouched. [Pi session selection](../internal/integration/pi/pi.go) looks for a file via process argv, metadata or `restore_cmd`, not the repaired typed argv. It then checks identity consistency. A successful write with `--file` is not proof of resumability: missing `pi.session_file` or conflicting ID/path metadata can still prevent restore. Prefer a fresh verified capture while live.
 
 ## Changing the store
 

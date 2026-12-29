@@ -19,11 +19,13 @@ lazy-tmux integrations doctor
 lazy-tmux agent-session --agent codex --pane %3
 ```
 
-[Setup](../internal/integration/setup/setup.go) merges owned hooks, backs up changed nonempty files and preserves unrelated entries. Review and trust hooks in the client. [Doctor](../cmd/lazy-tmux/integrations.go) checks installation and live panes, not client trust. `agent-session` prints a verified ID; the pane defaults to `TMUX_PANE`.
+[Setup](../internal/integration/setup/setup.go) merges owned hooks, backs up changed nonempty files and preserves unrelated entries. Review and trust hooks in the client. [Doctor](../cmd/lazy-tmux/integrations.go) checks installation and live panes, not client trust. `doctor` compares configured hook commands against the [stable executable](../internal/integration/setup/executable.go), probes versions and then lists live panes. It skips setup checks for Antex (`integration_installed=false` is expected) and can fail if no tmux server is available. `agent-session` prints a verified ID; the pane defaults to `TMUX_PANE`.
 
 [Normal tmux workflows](../cmd/lazy-tmux/pi_setup.go) automatically install the [embedded Pi extension](../internal/integration/setup/pi-extension.ts) as `extensions/lazy-tmux-pi.ts`. Restart existing clients or `/reload` when idle. Append `--uninstall` to a setup command to remove managed entries. [Pi uninstall](../internal/integration/setup/pi.go) also blocks automatic reinstall until explicit setup.
 
 `claude-hooks` forwards to `integrations setup claude`. Distinguish [hook dispatch](../cmd/lazy-tmux/hook.go): `agent` handles ownership events, `claude-status` attempts a status file write under the data directory (write failures ignored), and `theme` edits TOML. [antex-fork](../cmd/lazy-tmux/antex_fork.go) captures a matching pane and opens a new window running `antex fork` in its current directory; it is not snapshot restore.
+
+When debugging broken hooks after an upgrade, check the installed executable path. `StableExecutable` prefers a stable link (including Homebrew's `bin` over versioned Cellar paths) only when it points to the same file as the running binary. An installation checked with a different development build can report a mismatch.
 
 ## Identity and picker status
 
@@ -31,12 +33,14 @@ Codex and Claude send JSON to `lazy-tmux hook agent`. [SessionStart](../internal
 
 Each [registry scope](../internal/integration/registry.go) shares one [live capture](../internal/tmux/agent_status.go) across non-Pi providers. [LiveStatus](../internal/integration/agent/live_status.go) requires one owner matching kind, ID and home, then checks cwd. Pending and manual identities do not qualify. Antex additionally checks the [rollout header and events](../internal/integration/antex/status.go). [Pi status](../internal/integration/pi/status.go) independently matches file, ID and cwd. Ambiguity yields unknown. The [picker](../internal/app/app_picker.go) shows the highest-priority pane per window: pending, decision, error, needs setup, working, input, idle, none.
 
+**Pi badge limitation (inferred from source):** [applyPiBinding](../internal/tmux/pi_binding.go) removes `pi.session_id` and sets `LiveStatusID`. The full picker can inspect a pane without save enrichment, but Pi `Status` requires `pi.session_id` in metadata. A missing badge therefore need not mean idle. The [window status test](../internal/app/window_status_regression_internal_test.go) supplies the ID explicitly; also test the raw inspection path when changing this contract.
+
 ## Save, restore and recovery
 
 - [Save](../internal/app/app.go) uses `EnrichForSave`, not best-effort `Enrich`. Enabled agents need a verified resume command. Failure checkpoints the layout separately, preserves the last complete snapshot and prevents [sleep](../internal/app/app_crud.go) from killing the session. Review the checkpoint before using `lazy-tmux restore -session NAME -last-good`. This allows an older snapshot, not an identity mismatch.
-- `ResolveChecked` prefers the provider's `RestoreDecision` when available, otherwise `RestoreCommand`. [tmux](../internal/tmux/client.go) reports disabled or unverified agents in the pane instead of launching a fresh conversation. The denylist takes precedence over the allowlist on the resolved command. [Startup](../internal/tmux/restore_pending.go) stores intent in `@lazy_tmux_restore_pending` and passes `LAZY_TMUX_RESTORE_TOKEN` to the client. A matching acknowledgement prevents a later capture from reusing that intent.
+- `ResolveChecked` prefers the provider's `RestoreDecision` when available, otherwise `RestoreCommand`. [tmux](../internal/tmux/client.go) reports disabled or unverified agents in the pane instead of launching a fresh conversation. The table shows resume forms, not literal [policy inputs](architecture.md#replay-policy). For example Pi resolves to a `cd … && env …` command before token wrapping. [Startup](../internal/tmux/restore_pending.go) stores intent in `@lazy_tmux_restore_pending` and passes `LAZY_TMUX_RESTORE_TOKEN` to the client. A matching acknowledgement prevents a later capture from reusing that intent.
 - Before Pi's first message, the extension can save a private seed in `lazy-tmux-recovery` under its home. [Restore](../internal/tmux/pi_binding.go) prefers the original if later written; a mismatching original never falls back to the seed.
-- Preview a [saved-pane repair](../internal/store/agent_repair.go) with `lazy-tmux integrations repair --session work --window 1 --pane 0 --agent codex --id ID`. Use saved indices, not tmux pane IDs. Pi also requires `--file /absolute/path.jsonl`. Add `--apply` to back up and write the snapshot.
+- Preview a [saved-pane repair](../internal/store/agent_repair.go) with `lazy-tmux integrations repair --session work --window 1 --pane 0 --agent codex --id ID`. Use saved indices, not tmux pane IDs. See [repair limits and backup semantics](storage.md#distinguish-incomplete-saves-from-incomplete-restores) before applying, especially for Pi.
 
 ## Add a provider
 
