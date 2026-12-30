@@ -518,15 +518,6 @@ func (a *App) SelectTargetWithTUISorted(opts PickerSortOptions) (PickerTarget, e
 	return target, nil
 }
 
-func (a *App) SelectWithTUI() (string, error) {
-	target, err := a.SelectTargetWithTUI()
-	if err != nil {
-		return "", err
-	}
-
-	return target.SessionName, nil
-}
-
 func (a *App) SelectQuickSessionWithTUI(initialOffset int) (string, error) {
 	sessions, err := a.quickPickerSessions()
 	if err != nil {
@@ -689,10 +680,6 @@ func (a *App) OpenQuickSession(session string) error {
 	}
 
 	return a.RestoreTargetInteractive(target)
-}
-
-func (a *App) SelectWithFZF() (string, error) {
-	return a.SelectWithFZFSorted(DefaultPickerSortOptions())
 }
 
 func (a *App) SelectWithFZFSorted(opts PickerSortOptions) (string, error) {

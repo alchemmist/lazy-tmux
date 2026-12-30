@@ -246,10 +246,6 @@ func fieldGlyph(col, row, cols, rows, phase float64) (rune, int) {
 	}
 }
 
-func RunRestoreAnimation(sessionName string, done <-chan struct{}) (bool, error) {
-	return RunRestoreAnimationWithTheme(sessionName, done, themeDark)
-}
-
 func RunRestoreAnimationWithTheme(
 	sessionName string,
 	done <-chan struct{},

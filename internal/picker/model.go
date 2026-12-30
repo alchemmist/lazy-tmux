@@ -1312,34 +1312,11 @@ func (m *pickerModel) ensureCursorVisible() {
 	}
 }
 
-func ChooseTarget(sessions []Session, windowSort []WindowSortKey, actions Actions) (Target, error) {
-	return ChooseTargetWithTheme(sessions, windowSort, actions, themeDark)
-}
-
-func ChooseTargetWithTheme(
-	sessions []Session,
-	windowSort []WindowSortKey,
-	actions Actions,
-	themeName string,
-) (Target, error) {
-	if tuiDisabled() {
-		return Target{}, errTUIDisabled
-	}
-
-	m := newPickerModelWithTheme(sessions, windowSort, actions, themeName)
-
-	return runPicker(m)
-}
-
 func ChooseTargetWithLoader(
 	windowSort []WindowSortKey,
 	actions Actions,
 	themeName string,
 ) (Target, error) {
-	if tuiDisabled() {
-		return Target{}, errTUIDisabled
-	}
-
 	sessions := []Session{}
 	if actions.Stream == nil && actions.Outline != nil {
 		var err error

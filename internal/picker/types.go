@@ -2,12 +2,9 @@ package picker
 
 import (
 	"context"
-	"errors"
 
 	"github.com/alchemmist/lazy-tmux/internal/snapshot"
 )
-
-var errTUIDisabled = errors.New("TUI picker disabled in fzf-only build")
 
 type Target struct {
 	SessionName string

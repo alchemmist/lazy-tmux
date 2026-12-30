@@ -2,6 +2,10 @@
 
 package picker
 
+import "errors"
+
+var errTUIDisabled = errors.New("TUI picker disabled in fzf-only build")
+
 func ChooseQuickSession(
 	[]QuickSession,
 	string,
@@ -14,8 +18,4 @@ func ChooseQuickSession(
 
 func ChooseTargetWithLoader([]WindowSortKey, Actions, string) (Target, error) {
 	return Target{}, errTUIDisabled
-}
-
-func tuiDisabled() bool {
-	return true
 }
