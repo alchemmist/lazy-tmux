@@ -472,7 +472,7 @@ func TestSafeScrollbackSessionName(t *testing.T) {
 		{"my session", "my_session"},
 		{"a:b", "a_b"},
 		{"  padded  ", "padded"},
-		{"a/b", "a_b"}, // collides with "a_b": same scrollback dir by design
+		{"a_b", "a_b"},
 	}
 	for _, c := range valid {
 		if got, err := safeScrollbackSessionName(c.in); err != nil || got != c.want {

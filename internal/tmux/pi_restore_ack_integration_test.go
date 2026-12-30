@@ -3,6 +3,7 @@ package tmux_test
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -91,8 +92,8 @@ func TestRealPiRestoreRejectsReplacedHistoryBeforeStartup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := registry.EnrichForSave(&captured); err != nil {
-		t.Fatalf("enrich for save: %v", err)
+	if err := registry.EnrichForSave(&captured); !errors.Is(err, pi.ErrUnverified) {
+		t.Fatalf("save after history replacement: got %v, want %v", err, pi.ErrUnverified)
 	}
 	got := captured.Windows[0].Panes[0]
 	if got.Meta[agent.PendingKey] == "" || got.Meta["pi.session_id"] != "original" {
