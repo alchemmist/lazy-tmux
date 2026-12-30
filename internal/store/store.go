@@ -231,32 +231,6 @@ func (s *Store) LatestRecord() (snapshot.Record, error) {
 	return recs[0], nil
 }
 
-func (s *Store) ScrollbackExists(name string) (bool, error) {
-	if strings.TrimSpace(name) == "" {
-		return false, errEmptySessionName
-	}
-
-	path, err := s.SessionPath(name)
-	if err != nil {
-		return false, err
-	}
-	safeName := strings.TrimSuffix(filepath.Base(path), ".json")
-
-	scrollRoot := filepath.Clean(filepath.Join(s.baseDir, scrollbackDir))
-	sessionDir := filepath.Clean(filepath.Join(scrollRoot, safeName))
-
-	_, err = os.Stat(sessionDir)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return false, nil
-		}
-
-		return false, fmt.Errorf("stat scrollback dir: %w", err)
-	}
-
-	return true, nil
-}
-
 func (s *Store) IndexEntryExists(name string) (bool, error) {
 	if strings.TrimSpace(name) == "" {
 		return false, errEmptySessionName
@@ -790,15 +764,9 @@ func safeScrollbackSessionName(sessionName string) (string, error) {
 		return "", fmt.Errorf("%w: %q", errInvalidScrollbackSession, sessionName)
 	}
 
-	if strings.ContainsRune(name, filepath.Separator) {
-		return "", fmt.Errorf("%w: %q", errInvalidScrollbackSession, sessionName)
-	}
-
-	if filepath.Separator != '/' && strings.Contains(name, "/") {
-		return "", fmt.Errorf("%w: %q", errInvalidScrollbackSession, sessionName)
-	}
-
-	if filepath.Separator != '\\' && strings.Contains(name, "\\") {
+	// legacyName already replaces both separator forms, so this guards only
+	// against a future normalizer change. Keep both forms and the dot checks.
+	if strings.ContainsAny(name, "/\\") {
 		return "", fmt.Errorf("%w: %q", errInvalidScrollbackSession, sessionName)
 	}
 

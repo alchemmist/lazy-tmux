@@ -461,3 +461,32 @@ func TestIncompleteCaptureBlocksOnlyOlderRestore(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestSafeScrollbackSessionName(t *testing.T) {
+	t.Parallel()
+
+	valid := []struct{ in, want string }{
+		{"work", "work"},
+		{"a/b", "a_b"},
+		{`a\b`, "a_b"},
+		{"my session", "my_session"},
+		{"a:b", "a_b"},
+		{"  padded  ", "padded"},
+		{"a/b", "a_b"}, // collides with "a_b": same scrollback dir by design
+	}
+	for _, c := range valid {
+		if got, err := safeScrollbackSessionName(c.in); err != nil || got != c.want {
+			t.Errorf("%q: got %q, %v; want %q", c.in, got, err, c.want)
+		}
+	}
+	// legacyName maps empty input to "session", so only "." and ".." are
+	// rejected after normalization; separator checks guard future normalizers.
+	for _, in := range []string{".", "..", " . ", " .. "} {
+		if got, err := safeScrollbackSessionName(in); err == nil {
+			t.Errorf("%q: expected error, got %q", in, got)
+		}
+	}
+	if got, err := safeScrollbackSessionName(""); err != nil || got != "session" {
+		t.Errorf("empty: got %q, %v; want session", got, err)
+	}
+}
