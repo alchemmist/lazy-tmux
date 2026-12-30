@@ -3,7 +3,6 @@
    no longer blend into the background. */
 :root {
   --bg: #030303;
-  --panel: #0d0d0d;
   --code-bg: #15171a;
   --code-border: #2a2e33;
   --text: #f2f2f2;
@@ -174,8 +173,7 @@ a {
   font-size: 17px;
   line-height: 1.6;
 }
-.doc-section > h1,
-.page-title {
+.doc-section > h1 {
   font-family: "Pixelify Sans", monospace;
   font-size: 34px;
   letter-spacing: 0.4px;
