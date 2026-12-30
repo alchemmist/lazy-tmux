@@ -378,3 +378,23 @@ func TestPiEnvironmentDefaultsAndExplicitOverrides(t *testing.T) {
 		t.Fatalf("explicit config ignored: %+v %v", cfg.Integrations.Pi, err)
 	}
 }
+
+func TestSessionDirOnlyAppliesToPi(t *testing.T) {
+	t.Parallel()
+
+	cfg, err := LoadFrom(writeConfig(
+		t,
+		"[integrations.codex]\nsession_dir = '/codex/nope'\n"+
+			"[integrations.antex]\nsession_dir = '/antex/nope'\n"+
+			"[integrations.pi]\nsession_dir = '~/pi-sessions'\n",
+	))
+	if err != nil {
+		t.Fatalf("non-Pi session_dir must be tolerated, not rejected: %v", err)
+	}
+	if cfg.Integrations.Codex.SessionDir != "" || cfg.Integrations.Antex.SessionDir != "" {
+		t.Fatalf("non-Pi session_dir applied: %+v", cfg.Integrations)
+	}
+	if cfg.Integrations.Pi.SessionDir != ExpandHome("~/pi-sessions") {
+		t.Fatalf("Pi session_dir not expanded: %q", cfg.Integrations.Pi.SessionDir)
+	}
+}
