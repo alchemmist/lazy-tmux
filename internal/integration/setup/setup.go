@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -244,15 +245,8 @@ func Check(kind, home, binary string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	root, err := os.OpenRoot(home)
-	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
-	}
-	if err != nil {
-		return false, fmt.Errorf("open hook directory: %w", err)
-	}
-	defer func() { _ = root.Close() }()
-	data, err := root.ReadFile(name)
+	// Follow dotfile-manager symlinks for inspection only. Apply stays confined to home.
+	data, err := fs.ReadFile(os.DirFS(home), name)
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}
