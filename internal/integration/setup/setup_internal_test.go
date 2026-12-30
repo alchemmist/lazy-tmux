@@ -106,3 +106,49 @@ func TestUninstallKeepsForeignHooksInMixedGroup(t *testing.T) {
 		t.Fatal(string(result))
 	}
 }
+
+func TestExternalHookSymlinkIsReadOnly(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []string{"claude", "codex"} {
+		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+			testExternalHookSymlink(t, kind)
+		})
+	}
+}
+
+func testExternalHookSymlink(t *testing.T, kind string) {
+	t.Helper()
+	const binary = "/bin/lazy-tmux"
+	home := t.TempDir()
+	name, err := location(kind)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(t.TempDir(), name)
+	if err := os.Symlink(target, filepath.Join(home, name)); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := Check(kind, home, binary); err != nil || ok {
+		t.Fatalf("dangling link: installed=%v err=%v", ok, err)
+	}
+	empty := []byte(`{}`)
+	installed, err := merge(empty, kind, home, binary, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for uninstall, data := range map[bool][]byte{false: empty, true: installed} {
+		if err := os.WriteFile(target, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if ok, err := Check(kind, home, binary); err != nil || ok != uninstall {
+			t.Fatalf("want installed=%v, got %v err=%v", uninstall, ok, err)
+		}
+		if changed, err := Apply(kind, home, binary, uninstall); err == nil || changed {
+			t.Fatalf("uninstall=%v: changed=%v err=%v", uninstall, changed, err)
+		}
+		if got, err := os.ReadFile(target); err != nil || string(got) != string(data) {
+			t.Fatalf("uninstall=%v: target mismatch: %v", uninstall, err)
+		}
+	}
+}
