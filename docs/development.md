@@ -28,6 +28,9 @@ Validate flags, positional arguments and incompatible options **before** side ef
 
 ## Delivery
 
+For agent-authored pull requests, follow the [PR workflow](../AGENTS.md#pull-requests).
+
+
 [Quality Graph](../qg.yaml) declares CI nodes, prerequisites and pinned validation command. Change graph inputs, not generated `quality-graph*.yml` files or [manifest](../.quality-graph/manifest.json) by hand. See [migration history](../.github/quality-graph-migration.md) and [audit notes](../.github/quality-audits.md); use current [audit](../scripts/audit-quality.sh), [diff](../scripts/quality_diff.py) and [performance](../scripts/performance_diff.py) scripts for gate behavior. A historical dependency advisory is not a current audit result.
 
 Public docs use [React routes](src/routes.tsx), not this Markdown. Preserve canonical paths; add the component to the route children, check navigation and SEO, and verify both client navigation and direct page loads. [SSR](src/prerender.tsx) derives paths; [prerender](prerender.mjs) writes per-route HTML after TypeScript and Vite. Use Node 26, `make docs-install docs-build`, then `make docs-preview`. [Pages](../.github/workflows/pages.yml) watches `docs/**` on main (including wiki edits) and publishes `docs/dist`; `public/` is copied, including [installer](public/install.sh). See [recording instructions](tapes/README.md) for GIFs.
