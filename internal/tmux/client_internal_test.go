@@ -427,11 +427,11 @@ func TestPickForegroundCommand(t *testing.T) {
 		"200 100 S+ nvim",
 	}
 
-	if got := pickForegroundCommand(lines, 100); got != "nvim" {
+	if got := newProcessSnapshot(lines).foregroundCommand(100); got != "nvim" {
 		t.Fatalf("expected foreground nvim, got %q", got)
 	}
 
-	if got := pickForegroundCommand([]string{"100 1 Ss zsh"}, 100); got != "" {
+	if got := newProcessSnapshot([]string{"100 1 Ss zsh"}).foregroundCommand(100); got != "" {
 		t.Fatalf("expected empty for shell-only, got %q", got)
 	}
 
@@ -439,7 +439,7 @@ func TestPickForegroundCommand(t *testing.T) {
 		"101 1 Ss zsh",
 		"300 101 S+ fish",
 	}
-	if got := pickForegroundCommand(launched, 101); got != "fish" {
+	if got := newProcessSnapshot(launched).foregroundCommand(101); got != "fish" {
 		t.Fatalf("expected launched fish, got %q", got)
 	}
 
@@ -447,7 +447,7 @@ func TestPickForegroundCommand(t *testing.T) {
 		"100 1 Ss zsh",
 		"301 100 S zsh -c helper",
 	}
-	if got := pickForegroundCommand(helper, 100); got != "" {
+	if got := newProcessSnapshot(helper).foregroundCommand(100); got != "" {
 		t.Fatalf("expected empty for background shell helper, got %q", got)
 	}
 
@@ -456,7 +456,7 @@ func TestPickForegroundCommand(t *testing.T) {
 		"300 100 S fish",
 		"400 300 S+ nvim",
 	}
-	if got := pickForegroundCommand(nested, 100); got != "nvim" {
+	if got := newProcessSnapshot(nested).foregroundCommand(100); got != "nvim" {
 		t.Fatalf("expected nvim over launched shell, got %q", got)
 	}
 }
@@ -469,7 +469,7 @@ func TestPickForegroundCommandFromProcessTree(t *testing.T) {
 		"200 100 S antex",
 	}
 
-	if got := pickForegroundCommand(lines, 100); got != "antex" {
+	if got := newProcessSnapshot(lines).foregroundCommand(100); got != "antex" {
 		t.Fatalf("expected child antex, got %q", got)
 	}
 }
@@ -513,7 +513,7 @@ func BenchmarkProcessSnapshotForegroundCommands(b *testing.B) {
 	}
 }
 
-func TestProcessTreeLinesExcludesUnrelatedProcesses(t *testing.T) {
+func TestProcessSnapshotExcludesUnrelatedProcesses(t *testing.T) {
 	t.Parallel()
 
 	lines := []string{
@@ -522,12 +522,12 @@ func TestProcessTreeLinesExcludesUnrelatedProcesses(t *testing.T) {
 		"300 1 S+ unrelated",
 	}
 
-	tree := processTreeLines(lines, 100)
-	if got := pickForegroundCommand(tree, 100); got != "antex" {
+	snapshot := newProcessSnapshot(lines)
+	if got := snapshot.foregroundCommand(100); got != "antex" {
 		t.Fatalf("expected antex from pane tree, got %q", got)
 	}
-	if len(tree) != 1 {
-		t.Fatalf("expected one descendant, got %v", tree)
+	if len(snapshot.descendants(100)) != 1 {
+		t.Fatalf("expected one descendant, got %v", snapshot.descendants(100))
 	}
 }
 

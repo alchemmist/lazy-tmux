@@ -207,12 +207,6 @@ func Capture(pane snapshot.Pane, kind string) map[string]string {
 	return map[string]string{"session_id": value.ID, "session_id_source": value.Source}
 }
 
-// Status cannot infer current ownership from a saved pane. Call LiveStatus.Status
-// with an ownership-verifying loader instead.
-func Status(_ snapshot.Pane, _ string) (integration.Status, bool) {
-	return integration.StatusUnknown, false
-}
-
 // A nil field denotes an older snapshot, whose override provenance was not saved.
 func claudeEnvironment(value snapshot.AgentSession) []string {
 	if value.ClaudeConfigDir != nil {

@@ -44,7 +44,9 @@ func TestAntexBindingRoundTripWithRealTmux(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	registry := integration.NewRegistry(antex.New(t.TempDir()))
-	registry.Enrich(&captured)
+	if err := registry.EnrichForSave(&captured); err != nil {
+		t.Fatalf("enrich for save: %v", err)
+	}
 	storage := store.New(t.TempDir())
 	if err := storage.SaveSession(captured); err != nil {
 		t.Fatal(err)

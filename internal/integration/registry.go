@@ -41,18 +41,6 @@ func (r *Registry) Scope() *Registry {
 	return NewRegistry(items...)
 }
 
-func (r *Registry) Enrich(snap *snapshot.SessionSnapshot) {
-	if r == nil || snap == nil || len(r.items) == 0 {
-		return
-	}
-
-	for wi := range snap.Windows {
-		for pi := range snap.Windows[wi].Panes {
-			_ = r.enrichPane(&snap.Windows[wi].Panes[pi])
-		}
-	}
-}
-
 func (r *Registry) Resolve(pane snapshot.Pane) string {
 	command, _ := r.ResolveChecked(pane)
 
@@ -102,27 +90,6 @@ func (r *Registry) Status(pane snapshot.Pane) (Status, bool) {
 		reporter, ok := integ.(StatusReporter)
 		if !ok {
 			continue
-		}
-
-		return reporter.Status(pane)
-	}
-
-	return StatusUnknown, false
-}
-
-func (r *Registry) StatusFor(name string, pane snapshot.Pane) (Status, bool) {
-	if r == nil {
-		return StatusUnknown, false
-	}
-
-	for _, integ := range r.items {
-		if integ.Name() != name || !integ.Matches(pane) {
-			continue
-		}
-
-		reporter, ok := integ.(StatusReporter)
-		if !ok {
-			return StatusUnknown, false
 		}
 
 		return reporter.Status(pane)

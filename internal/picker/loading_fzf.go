@@ -2,14 +2,11 @@
 
 package picker
 
-func RunRestoreAnimation(_ string, _ <-chan struct{}) (bool, error) {
-	return false, nil
-}
-
+// RunRestoreAnimationWithTheme skips animation in fzf-only builds.
 func RunRestoreAnimationWithTheme(
-	sessionName string,
-	done <-chan struct{},
+	_ string,
+	_ <-chan struct{},
 	_ string,
 ) (bool, error) {
-	return RunRestoreAnimation(sessionName, done)
+	return false, nil
 }

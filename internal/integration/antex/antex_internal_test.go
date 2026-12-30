@@ -259,11 +259,12 @@ func TestStatusRejectsNonAntexAndMissingSession(t *testing.T) {
 func TestStatusDoesNotShareWorkingSessionAcrossPanes(t *testing.T) {
 	t.Parallel()
 
+	const id = "12345678-1234-4234-8234-123456789abc"
 	home := t.TempDir()
 	cwd := "/workspace"
-	path := writeRollout(t, home, "2026/01/03", "working", cwd, time.Now())
+	path := writeRollout(t, home, "2026/01/03", id, cwd, time.Now())
 	appendRolloutLine(t, path, `{"type":"event_msg","payload":{"type":"task_started"}}`)
-	registry := integration.NewRegistry(testStatusIntegration(home, "working"))
+	registry := integration.NewRegistry(testStatusIntegration(home, id))
 	panes := []snapshot.Pane{
 		{CurrentCmd: "antex", CurrentPath: cwd},
 		{
@@ -280,14 +281,19 @@ func TestStatusDoesNotShareWorkingSessionAcrossPanes(t *testing.T) {
 			Meta: map[string]string{
 				"antex.session_id_source":      "binding-v1",
 				"antex.home":                   home,
-				"antex.resume_argv":            `["antex","resume","working"]`,
-				snapshot.AntexSessionIDMetaKey: "working",
+				"antex.resume_argv":            `["antex","resume","` + id + `"]`,
+				snapshot.AntexSessionIDMetaKey: id,
 			},
 		},
 	}
 	for idx, pane := range panes {
 		snap := snapshot.SessionSnapshot{Windows: []snapshot.Window{{Panes: []snapshot.Pane{pane}}}}
-		registry.Enrich(&snap)
+		err := registry.EnrichForSave(&snap)
+		if idx < 2 && err == nil {
+			t.Errorf("unbound pane %d accepted for save", idx)
+		} else if idx == 2 && err != nil {
+			t.Fatalf("bound pane rejected for save: %v", err)
+		}
 		pane = snap.Windows[0].Panes[0]
 		status, ok := registry.Status(pane)
 		if idx < 2 {

@@ -357,10 +357,6 @@ func ChooseQuickSession(
 	initialOffset int,
 	loadWorking func() map[string]bool,
 ) (string, error) {
-	if tuiDisabled() {
-		return "", errTUIDisabled
-	}
-
 	model := newQuickPickerModel(
 		sessions,
 		themeName,

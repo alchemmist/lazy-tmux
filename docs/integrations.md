@@ -4,7 +4,7 @@ A command name identifies a **provider**, not a conversation. Two panes in the s
 
 ## Setup and diagnostics
 
-[Configuration](../internal/config/config.go) enables all four providers by default. `[integrations].enabled` controls the registry; each `[integrations.<name>]` has `enabled` and `home`. Set `home` to the directory the client actually uses. Pi also accepts `session_dir` and defaults from `PI_CODING_AGENT_DIR` and `PI_CODING_AGENT_SESSION_DIR`.
+[Configuration](../internal/config/config.go) enables all four providers by default. `[integrations].enabled` controls the registry; each `[integrations.<name>]` has `enabled` and `home`. Set `home` to the directory the client actually uses. `session_dir` is Pi-only: it is accepted (and ignored) under Codex and Antex for config compatibility, but only Pi's value is applied, defaulting from `PI_CODING_AGENT_DIR` and `PI_CODING_AGENT_SESSION_DIR`.
 
 | Provider | Identity source | Resume form |
 | --- | --- | --- |

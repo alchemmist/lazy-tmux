@@ -241,14 +241,6 @@ func minTableWidth(specs []pickerColumnSpec) int {
 	return width + gapWidth(len(specs))
 }
 
-func (l pickerTableLayout) header() string {
-	return l.render(func(spec pickerColumnSpec) string { return spec.Title })
-}
-
-func (l pickerTableLayout) row(row pickerRow) string {
-	return l.render(func(spec pickerColumnSpec) string { return spec.Value(row) })
-}
-
 func (l pickerTableLayout) styledHeader(theme pickerTheme) string {
 	return l.renderWith(func(spec pickerColumnSpec) (string, lipgloss.Style) {
 		return spec.Title, theme.headerCell
@@ -330,35 +322,6 @@ func (l pickerTableLayout) renderWith(
 		if idx != len(l.columns)-1 {
 			out.WriteString(strings.Repeat(" ", pickerColumnGap))
 		}
-	}
-
-	return out.String()
-}
-
-func (l pickerTableLayout) render(valueFor func(spec pickerColumnSpec) string) string {
-	var out strings.Builder
-
-	for idx, col := range l.columns {
-		val := valueFor(col.spec)
-		if col.spec.TrimPrefix != "" {
-			val = strings.TrimPrefix(val, col.spec.TrimPrefix)
-		}
-
-		val = truncateString(val, col.width)
-		if idx == len(l.columns)-1 {
-			out.WriteString(val)
-
-			continue
-		}
-
-		out.WriteString(val)
-
-		pad := col.width - displayWidth(val)
-		if pad > 0 {
-			out.WriteString(strings.Repeat(" ", pad))
-		}
-
-		out.WriteString(strings.Repeat(" ", pickerColumnGap))
 	}
 
 	return out.String()

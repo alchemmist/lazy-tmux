@@ -848,20 +848,18 @@ func TestFilteredTreeRowsAndTable(t *testing.T) {
 		t.Fatal("window rows should be selectable with a window index")
 	}
 
-	layout := buildPickerTableLayout(120)
+	theme := newPickerThemeFor(themeDark, colAccent)
 
-	header := layout.header()
-	if header == "" {
+	layout := buildPickerTableLayout(120)
+	if header := layout.styledHeader(theme); header == "" {
 		t.Fatal("expected a non-empty table header")
 	}
-
-	row := layout.row(rows[0])
-	if row == "" {
+	if row := layout.styledRow(rows[0], theme); row == "" {
 		t.Fatal("expected a non-empty rendered row")
 	}
 
 	narrow := buildPickerTableLayout(12)
-	if narrow.row(rows[1]) == "" {
+	if narrow.styledRow(rows[1], theme) == "" {
 		t.Fatal("expected narrow row to render")
 	}
 }

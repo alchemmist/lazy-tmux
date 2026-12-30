@@ -191,16 +191,14 @@ func TestRealPiMultiplePanesKeepIndependentSessions(t *testing.T) {
 	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
 		captured, err := client.CaptureSession("pi-many")
-		if err == nil {
-			registry.Enrich(&captured)
-			if len(captured.Windows[0].Panes) == 2 {
-				ids := map[string]bool{}
-				for _, pane := range captured.Windows[0].Panes {
-					ids[pane.Meta["pi.session_id"]] = true
-				}
-				if ids["first"] && ids["second"] {
-					return
-				}
+		if err == nil && registry.EnrichForSave(&captured) == nil &&
+			len(captured.Windows[0].Panes) == 2 {
+			ids := map[string]bool{}
+			for _, pane := range captured.Windows[0].Panes {
+				ids[pane.Meta["pi.session_id"]] = true
+			}
+			if ids["first"] && ids["second"] {
+				return
 			}
 		}
 		time.Sleep(100 * time.Millisecond)
@@ -257,14 +255,12 @@ func waitForPiSnapshot(
 	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
 		captured, err := client.CaptureSession(name)
-		if err == nil {
-			registry.Enrich(&captured)
-			if len(captured.Windows) > 0 && len(captured.Windows[0].Panes) > 0 &&
-				captured.Windows[0].Panes[0].Meta["agent.restore_pending"] == "" &&
-				captured.Windows[0].Panes[0].Meta["pi.session_id"] == id &&
-				captured.Windows[0].Panes[0].Meta["pi.session_file"] == file {
-				return captured
-			}
+		if err == nil && registry.EnrichForSave(&captured) == nil &&
+			len(captured.Windows) > 0 && len(captured.Windows[0].Panes) > 0 &&
+			captured.Windows[0].Panes[0].Meta["agent.restore_pending"] == "" &&
+			captured.Windows[0].Panes[0].Meta["pi.session_id"] == id &&
+			captured.Windows[0].Panes[0].Meta["pi.session_file"] == file {
+			return captured
 		}
 		time.Sleep(100 * time.Millisecond)
 	}

@@ -32,7 +32,9 @@ func TestRegistryRefreshesPiMetadata(t *testing.T) {
 		snapshot.Pane{CurrentCmd: "zsh"},
 	)
 	pane := &state.Windows[0].Panes[0]
-	reg.Enrich(state)
+	if err := reg.EnrichForSave(state); err == nil {
+		t.Fatal("missing session accepted for save")
+	}
 	if pane.Meta != nil {
 		t.Fatalf("missing session yielded metadata: %v", pane.Meta)
 	}
@@ -43,7 +45,9 @@ func TestRegistryRefreshesPiMetadata(t *testing.T) {
 		if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		reg.Enrich(state)
+		if err := reg.EnrichForSave(state); err != nil {
+			t.Fatalf("verified session rejected: %v", err)
+		}
 		if pane.Meta["pi.session_id"] != "saved" || pane.Meta["pi.model"] != "test/"+model ||
 			pane.Meta["pi.session_file"] != file {
 			t.Fatalf("unexpected metadata: %v", pane.Meta)
@@ -105,7 +109,6 @@ func TestEnrichForSaveReportsEveryFailedPane(t *testing.T) {
 			t.Fatalf("missing %q: %v", want, err)
 		}
 	}
-	reg.Enrich(state)
 	for _, pane := range state.Windows[0].Panes {
 		if pane.Meta != nil {
 			t.Fatalf("unverified metadata: %v", pane.Meta)
@@ -118,7 +121,9 @@ func TestRegistryNilSafe(t *testing.T) {
 
 	var reg *integration.Registry
 
-	reg.Enrich(paneSnap(snapshot.Pane{CurrentCmd: "x"}))
+	if err := reg.EnrichForSave(paneSnap(snapshot.Pane{CurrentCmd: "x"})); err != nil {
+		t.Fatalf("nil registry enrich: %v", err)
+	}
 
 	if got := reg.Resolve(snapshot.Pane{CurrentCmd: "x"}); got != "" {
 		t.Fatalf("nil registry resolve should be empty, got %q", got)
