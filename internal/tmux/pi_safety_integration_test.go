@@ -103,7 +103,9 @@ func TestRealPiRPCChildPreservesInteractiveBinding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	registry.Enrich(&captured)
+	if err := registry.EnrichForSave(&captured); err == nil {
+		t.Fatal("tampered header accepted for save")
+	}
 	if captured.Windows[0].Panes[0].LiveStatusID != "parent" {
 		t.Fatal("changed file lost the authoritative owner ID, allowing argv fallback")
 	}

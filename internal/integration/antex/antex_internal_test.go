@@ -287,7 +287,11 @@ func TestStatusDoesNotShareWorkingSessionAcrossPanes(t *testing.T) {
 	}
 	for idx, pane := range panes {
 		snap := snapshot.SessionSnapshot{Windows: []snapshot.Window{{Panes: []snapshot.Pane{pane}}}}
-		registry.Enrich(&snap)
+		// The bound fixture uses a placeholder ID: it proves status isolation,
+		// not save validity. Unbound panes, by contrast, must be rejected.
+		if err := registry.EnrichForSave(&snap); idx < 2 && err == nil {
+			t.Errorf("unbound pane %d accepted for save", idx)
+		}
 		pane = snap.Windows[0].Panes[0]
 		status, ok := registry.Status(pane)
 		if idx < 2 {

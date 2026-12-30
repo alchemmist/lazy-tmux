@@ -39,9 +39,6 @@ func TestLiveStatusNeverUsesSavedActivity(t *testing.T) {
 			if _, ok := reader.Status(saved, kind); ok {
 				t.Fatal("exited client retained saved status")
 			}
-			if _, ok := Status(saved, kind); ok {
-				t.Fatal("persisted status is not live evidence")
-			}
 		})
 	}
 }

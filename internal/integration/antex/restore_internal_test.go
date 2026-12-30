@@ -30,7 +30,9 @@ func TestCaptureDoesNotGuessConversationFromSharedDirectory(t *testing.T) {
 			},
 		},
 	}
-	registry.Enrich(&state)
+	if err := registry.EnrichForSave(&state); err == nil {
+		t.Fatal("unverified conversation accepted for save")
+	}
 	pane := state.Windows[0].Panes[0]
 	if len(pane.Meta) != 0 {
 		t.Fatalf("invented conversation metadata: %v", pane.Meta)

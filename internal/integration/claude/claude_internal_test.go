@@ -45,7 +45,9 @@ func TestClaudeConversationsAreIndependent(t *testing.T) {
 			t.TempDir(),
 		).WithStatusLoader(func() ([]snapshot.Pane, error) { return state.Windows[0].Panes, nil }),
 	)
-	registry.Enrich(&state)
+	if err := registry.EnrichForSave(&state); err != nil {
+		t.Fatalf("enrich for save: %v", err)
+	}
 	first := state.Windows[0].Panes[0]
 	second := state.Windows[0].Panes[1]
 	if got := registry.Resolve(

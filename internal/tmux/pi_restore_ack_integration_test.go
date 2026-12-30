@@ -91,7 +91,9 @@ func TestRealPiRestoreRejectsReplacedHistoryBeforeStartup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	registry.Enrich(&captured)
+	if err := registry.EnrichForSave(&captured); err != nil {
+		t.Fatalf("enrich for save: %v", err)
+	}
 	got := captured.Windows[0].Panes[0]
 	if got.Meta[agent.PendingKey] == "" || got.Meta["pi.session_id"] != "original" {
 		t.Fatalf("saved intent lost: %+v", got)
