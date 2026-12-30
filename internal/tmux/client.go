@@ -883,7 +883,7 @@ func (client *Client) captureSession(
 }
 
 func (client *Client) createAndPopulateWindow(sessionName string, win snapshot.Window) error {
-	err := client.runWithShellFallback(newWindowArgs(sessionName, win), "")
+	err := client.runWithShellFallback(newWindowArgs(sessionName, win))
 	if err != nil {
 		return err
 	}
@@ -1366,21 +1366,6 @@ func writePaneTTY(path, content string) error {
 	return nil
 }
 
-func processTreeLines(lines []string, rootPID int) []string {
-	snapshot := newProcessSnapshot(lines)
-	processes := snapshot.descendants(rootPID)
-
-	tree := make([]string, 0, len(processes))
-	for _, process := range processes {
-		tree = append(
-			tree,
-			fmt.Sprintf("%d %d %s %s", process.pid, process.ppid, process.stat, process.cmd),
-		)
-	}
-
-	return tree
-}
-
 type processSnapshot struct {
 	processes map[int]psProcess
 	children  map[int][]int
@@ -1468,52 +1453,6 @@ type psProcess struct {
 	ppid int
 	stat string
 	cmd  string
-}
-
-func collectCandidateProcesses(lines []string, panePID int) ([]psProcess, []psProcess) {
-	nonShell := make([]psProcess, 0, len(lines))
-
-	var shells []psProcess
-
-	for _, line := range lines {
-		pid, ppid, stat, cmd, ok := parsePSLine(line)
-		if !ok {
-			continue
-		}
-
-		if pid == panePID {
-			continue
-		}
-
-		process := psProcess{
-			pid:  pid,
-			ppid: ppid,
-			stat: stat,
-			cmd:  cmd,
-		}
-
-		if isShellCommand(cmd) {
-			if strings.Contains(stat, "+") {
-				shells = append(shells, process)
-			}
-
-			continue
-		}
-
-		nonShell = append(nonShell, process)
-	}
-
-	return nonShell, shells
-}
-
-func pickForegroundCommand(lines []string, panePID int) string {
-	nonShell, shells := collectCandidateProcesses(lines, panePID)
-
-	if cmd := pickFromCandidates(nonShell); cmd != "" {
-		return cmd
-	}
-
-	return pickFromCandidates(shells)
 }
 
 func pickFromCandidates(allProcesses []psProcess) string {
@@ -1606,26 +1545,16 @@ func splitLines(in string) []string {
 	return out
 }
 
-func (client *Client) runWithShellFallback(args []string, cmd string) error {
+func (client *Client) runWithShellFallback(args []string) error {
 	_, err := client.Output(args...)
 	if err == nil {
 		return nil
 	}
 
-	withoutCmd := args
-	if strings.TrimSpace(cmd) != "" && len(args) > 0 {
-		withoutCmd = args[:len(args)-1]
-
-		_, err2 := client.Output(withoutCmd...)
-		if err2 == nil {
-			return nil
-		}
-	}
-
-	minimal := stripOptionPair(withoutCmd, "-c")
+	minimal := stripOptionPair(args, "-c")
 	if len(minimal) > 0 {
-		_, err3 := client.Output(minimal...)
-		if err3 == nil {
+		_, err2 := client.Output(minimal...)
+		if err2 == nil {
 			return nil
 		}
 	}
